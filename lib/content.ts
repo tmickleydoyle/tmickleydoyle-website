@@ -12,7 +12,7 @@ export type Entry = {
 
 export const profile = {
   name: "Thomas Mickley-Doyle",
-  role: "Lead of the data team at StackBlitz, and still writing the code",
+  role: "Lead of the data team at StackBlitz, and I still enjoy writing SQL",
   focus: "Evaluation, small models, and data tools people can trust",
   status: "Online - Available for opportunities",
   location: "Ithaca, New York, USA - working remotely",
@@ -32,7 +32,7 @@ export const stackblitz: Entry[] = [
   {
     title: "Now: StackBlitz",
     paragraphs: [
-      "I lead the data team at StackBlitz, and I still write a lot of the code. My job is making sure the people around me can get honest answers out of our data without needing to be data experts themselves, and helping my team do the best work of their careers.",
+      "I lead the data team at StackBlitz, and I still enjoy writing SQL. My job is making sure the people around me can get honest answers out of our data without needing to be data experts themselves, and helping my team do the best work of their careers.",
     ],
   },
   {
@@ -103,7 +103,7 @@ export const ghostTyper: Entry = {
   title: "ghost-typer: finishes your sentences, never takes the byline",
   paragraphs: [
     "Gray autocomplete text for the prompts people type to a coding assistant. The twist is that it's compiled, not trained: no gradient descent and no GPU. I counted patterns in about 126,000 lines of human-typed text and wrote those counts straight into the weights of a transformer, so the network is an exact implementation of a classic 5-gram model (modified Kneser-Ney). Compiling it takes 21 seconds on a laptop.",
-    "It only speaks when it's sure. On prompts it has never seen, it's right 90.8% of the time it shows a suggestion and saves 23% of keystrokes. The confidence threshold is a dial you can turn at runtime: turn it up and precision reaches 97%, with fewer suggestions. The browser build is 10.7 MB, answers in about 2.5 ms per keystroke, and sends nothing to a server.",
+    "It only autocompletes when it's confident. On prompts it has never seen, it's right 90.8% of the time it shows a suggestion and saves 23% of keystrokes. The confidence threshold is a dial you can turn at runtime: turn it up and precision reaches 97%, with fewer suggestions. The browser build is 10.7 MB, answers in about 2.5 ms per keystroke, and sends nothing to a server.",
     "My favorite part is what didn't work, which I measured and wrote down: looking back further than four tokens never helped, and an extra attention head for the topic of the prompt didn't either.",
   ],
   links: [
@@ -145,7 +145,7 @@ export const projectsIntro =
   "What I've been building lately, mostly late at night on my own hardware:";
 
 export const projects: { name: string; description: string }[] = [
-  { name: "ghost-typer", description: "autocomplete that's compiled, not trained, and only speaks when it's sure" },
+  { name: "ghost-typer", description: "compiled, not trained; it only autocompletes when it's confident" },
   { name: "tiny-research", description: "95 five-minute training runs on one GPU; the winner is a 34M-param model that autocompletes in your browser" },
   { name: "agentic-coding-rl", description: "an RL environment for training agentic coding models, one rung at a time" },
   { name: "zidane-agent-flow", description: "watch a coding agent think, live, as a tree, timeline, and graph" },
