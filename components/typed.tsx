@@ -20,10 +20,10 @@ const TITLE_BAR_HEIGHT = 48;
 
 const SequenceContext = createContext<Sequence>({ active: -1, advance: () => {} });
 
-export function Prompt({ user = "thomas" }: { user?: string }) {
+export function Prompt() {
   return (
     <span className="whitespace-nowrap text-term-prompt">
-      <span className="hidden sm:inline">{user}@portfolio:</span>~$
+      <span className="hidden sm:inline">thomas@portfolio:</span>~$
     </span>
   );
 }
@@ -36,7 +36,7 @@ export function TypedSequence({ count, children }: { count: number; children: Re
     const frame = requestAnimationFrame(() => setActive(animate ? 0 : count));
     if (!animate) return () => cancelAnimationFrame(frame);
 
-    // Any key press skips the intro, so nobody has to wait to start typing.
+    // Any key press skips the intro, so nobody has to wait for it.
     const skip = () => setActive(count);
     window.addEventListener("keydown", skip, { once: true });
     return () => {

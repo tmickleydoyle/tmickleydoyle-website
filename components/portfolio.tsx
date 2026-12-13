@@ -1,7 +1,6 @@
 import Image from "next/image";
-import { Chat } from "@/components/chat";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { Section, TypedSequence } from "@/components/typed";
+import { Prompt, Section, TypedSequence } from "@/components/typed";
 import {
   connections,
   ghostTyper,
@@ -176,7 +175,9 @@ export function Portfolio() {
             </Section>
           </TypedSequence>
 
-          <Chat />
+          <div>
+            <Prompt /> <span className="term-cursor" aria-hidden="true" />
+          </div>
         </main>
       </div>
     </div>
