@@ -110,7 +110,11 @@ export async function POST(req: Request) {
     });
 
     if (!upstream.ok || !upstream.body) {
-      console.error(`Chat upstream error: ${upstream.status} ${upstream.statusText}`);
+      // The status alone (e.g. 402) doesn't say why; the body does.
+      const reason = await upstream.text().catch(() => "");
+      console.error(
+        `Chat upstream error: ${upstream.status} ${upstream.statusText} ${reason.slice(0, 500)}`
+      );
       return Response.json({ error: "Chat is unavailable" }, { status: 502 });
     }
 
