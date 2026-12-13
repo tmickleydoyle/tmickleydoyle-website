@@ -1,23 +1,39 @@
-import type { Metadata } from "next";
-import localFont from "next/font/local";
+import type { Metadata, Viewport } from "next";
+import { JetBrains_Mono } from "next/font/google";
+import { ThemeProvider } from "next-themes";
 import "./globals.css";
 
-const geistSans = localFont({
-  src: "./fonts/GeistVF.woff",
-  variable: "--font-geist-sans",
-  weight: "100 900",
-});
-const geistMono = localFont({
-  src: "./fonts/GeistMonoVF.woff",
-  variable: "--font-geist-mono",
-  weight: "100 900",
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  display: "swap",
 });
 
+const description =
+  "Navy Seabee turned teacher turned data leader. I manage the data team at StackBlitz, build the tests that prove data tools are right, and compile small autocomplete models for fun.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL("https://tmickleydoyle.vercel.app"),
   title: "Thomas Mickley-Doyle",
-  description:
-    "Navy Seabee turned teacher turned data leader. I manage the data team at StackBlitz and train small language models for fun.",
+  description,
+  openGraph: {
+    title: "Thomas Mickley-Doyle",
+    description,
+    type: "profile",
+    url: "/",
+  },
 };
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ece8df" },
+    { media: "(prefers-color-scheme: dark)", color: "#0c0c0c" },
+  ],
+};
+
+// Runs before first paint: play the typed intro once per tab, and never for
+// visitors who ask for reduced motion.
+const typingFlag = `try{if(!sessionStorage.getItem("typed")&&!matchMedia("(prefers-reduced-motion: reduce)").matches)document.documentElement.dataset.typing="1"}catch(e){}`;
 
 export default function RootLayout({
   children,
@@ -25,11 +41,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        {children}
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: typingFlag }} />
+      </head>
+      <body className={`${mono.variable} font-mono antialiased`}>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          {children}
+        </ThemeProvider>
       </body>
     </html>
   );
