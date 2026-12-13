@@ -161,9 +161,12 @@ export function Portfolio() {
             <Section index={7} command="ls projects/">
               <p className="leading-relaxed">{projectsIntro}</p>
               <div className="mt-2 space-y-1">
-                {projects.map(({ name, description }) => (
+                {projects.map(({ name, description, href }) => (
                   <div key={name}>
-                    <ExternalLink label={`${name}/`} href={`https://github.com/tmickleydoyle/${name}`} />
+                    <ExternalLink
+                      label={`${name}/`}
+                      href={href ?? `https://github.com/tmickleydoyle/${name}`}
+                    />
                     <span className="text-term-muted"> - {description}</span>
                   </div>
                 ))}
