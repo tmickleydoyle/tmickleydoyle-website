@@ -1,5 +1,4 @@
-// Everything the page shows lives here, so the page and the chat context
-// (lib/context.ts) always say the same thing.
+// Everything the page shows lives here.
 
 export type LinkItem = { label: string; href: string };
 
@@ -170,45 +169,3 @@ export const interests: Entry[] = [
     ],
   },
 ];
-
-function entryText(entry: Entry): string {
-  return [
-    `## ${entry.title}`,
-    ...entry.paragraphs,
-    ...(entry.points ?? []).map((p) => `- ${p.label}: ${p.text}`),
-    entry.closing,
-    ...(entry.links ?? []).map((l) => `${l.label} ${l.href}`),
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-// The page, as plain text, for the chat context.
-export function siteContentAsText(): string {
-  return [
-    "WHAT THE PAGE SAYS (first person, Thomas's own words):",
-    `Name: ${profile.name}`,
-    `Role: ${profile.role}`,
-    `Focus: ${profile.focus}`,
-    `Status: ${profile.status}`,
-    `Location: ${profile.location}`,
-    profile.intro,
-    "Links:",
-    ...connections.map((c) => `${c.label} ${c.href}`),
-    "",
-    "# Work at StackBlitz",
-    ...stackblitz.map(entryText),
-    "",
-    "# Featured project",
-    entryText(ghostTyper),
-    "",
-    "# Journey",
-    ...journey.map(entryText),
-    "",
-    "# Projects (github.com/tmickleydoyle/<name>)",
-    ...projects.map((p) => `- ${p.name}: ${p.description}`),
-    "",
-    "# Interests",
-    ...interests.map(entryText),
-  ].join("\n");
-}
