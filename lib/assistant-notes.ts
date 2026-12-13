@@ -5,7 +5,7 @@
 export const ASSISTANT_NOTES = `MORE DETAIL THAN THE PAGE SHOWS
 
 ## StackBlitz (July 2025 - present)
-- Joined as a data engineer; now manages the data team. Still the main contributor to the plain-English analyst described on the page.
+- Joined as a data engineer; now lead of the data team. Still the main contributor to the plain-English analyst described on the page.
 - How a question becomes an answer: the question is read against the written metric definitions and the notes file, the right tables are picked from a catalog, SQL is written and run read-only, and the result comes back as a chart, table, dashboard, or written report with the SQL attached. A statistics step can run Python on the result when a question needs more than SQL.
 - Where people use it: a browser, Slack, saved questions that run on a schedule, and a connector that lets other tools people already work in ask it questions.
 - Reports are shared documents: text plus live charts and tables that refresh from their queries, edited by several people at once.
@@ -29,7 +29,7 @@ export const ASSISTANT_NOTES = `MORE DETAIL THAN THE PAGE SHOWS
 - The data models and pipelines behind company-level metrics, and making the big event tables fast enough to use.
 - Product analytics: making sure new features send the events needed to measure them.
 - Privacy and compliance: handling deletion requests and data retention windows.
-- Managing: hiring, mentoring, planning, and keeping the team's work tied to what the business needs.
+- Leading the team: hiring, mentoring, planning, and keeping the team's work tied to what the business needs.
 
 ## ghost-typer, in more detail
 - Ghost-text autocomplete for prompts typed to a coding assistant. Live demo: https://tmickleydoyle.github.io/ghost-typer/
@@ -72,7 +72,7 @@ export const ASSISTANT_NOTES = `MORE DETAIL THAN THE PAGE SHOWS
 ## What a hiring manager usually wants to know
 - Measurement: he builds the evaluation before he trusts the system. Held-out data, baselines, regression checks, and written-up negative results show up in both his day job and his side projects.
 - Shipping: he cares about size, latency, cost, and failure modes, not only accuracy. ghost-typer runs in 2.5 ms in a browser tab; the work analyst has budgets, limits, and alerts.
-- Range: comfortable as a hands-on individual contributor and as a manager. He started a data team from zero at Vercel and manages one now while still writing code.
+- Range: comfortable as a hands-on individual contributor and as the lead of a team. He started a data team from zero at Vercel and leads one now while still writing code.
 - Communication: four years of teaching. He explains things plainly and teaches people to do the work without him.
 - Best way to reach him: tmickleydoyle@gmail.com
 `;

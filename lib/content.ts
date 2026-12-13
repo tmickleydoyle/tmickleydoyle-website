@@ -13,7 +13,7 @@ export type Entry = {
 
 export const profile = {
   name: "Thomas Mickley-Doyle",
-  role: "Managing the data team at StackBlitz, and still writing the code",
+  role: "Lead of the data team at StackBlitz, and still writing the code",
   focus: "Evaluation, small models, and data tools people can trust",
   status: "Online - Available for opportunities",
   location: "Ithaca, New York, USA - working remotely",
@@ -26,7 +26,6 @@ export const profile = {
 export const connections: LinkItem[] = [
   { label: "[github] → tmickleydoyle", href: "https://github.com/tmickleydoyle" },
   { label: "[huggingface] → tmickleydoyle", href: "https://huggingface.co/tmickleydoyle" },
-  { label: "[linkedin] → thomas-mickley-doyle", href: "https://www.linkedin.com/in/thomas-mickley-doyle/" },
   { label: "[email] → tmickleydoyle@gmail.com", href: "mailto:tmickleydoyle@gmail.com" },
 ];
 
@@ -34,7 +33,7 @@ export const stackblitz: Entry[] = [
   {
     title: "Now: StackBlitz",
     paragraphs: [
-      "I manage the data team at StackBlitz, and I still write a lot of the code. My job is making sure the people around me can get honest answers out of our data without needing to be data experts themselves, and helping my team do the best work of their careers.",
+      "I lead the data team at StackBlitz, and I still write a lot of the code. My job is making sure the people around me can get honest answers out of our data without needing to be data experts themselves, and helping my team do the best work of their careers.",
     ],
   },
   {

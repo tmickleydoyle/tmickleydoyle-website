@@ -10,7 +10,7 @@ const mono = JetBrains_Mono({
 });
 
 const description =
-  "Navy Seabee turned teacher turned data leader. I manage the data team at StackBlitz, build the tests that prove data tools are right, and compile small autocomplete models for fun.";
+  "Navy Seabee turned teacher turned data leader. I lead the data team at StackBlitz, build the tests that prove data tools are right, and compile small autocomplete models for fun.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://tmickleydoyle.vercel.app"),
