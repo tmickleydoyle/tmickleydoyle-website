@@ -144,8 +144,15 @@ export const journey: Entry[] = [
 export const projectsIntro =
   "What I've been building lately, mostly late at night on my own hardware:";
 
-export const projects: { name: string; description: string }[] = [
+// href defaults to github.com/tmickleydoyle/<name>.
+export const projects: { name: string; description: string; href?: string }[] = [
   { name: "ghost-typer", description: "compiled, not trained; it only autocompletes when it's confident" },
+  {
+    name: "opencode-bench",
+    description:
+      "OpenCode's evals, which I co-authored as an open source contributor: coding agents redo real production commits, and three judges score how close they get",
+    href: "https://github.com/anomalyco/opencode-bench",
+  },
   { name: "tiny-research", description: "95 five-minute training runs on one GPU; the winner is a 34M-param model that autocompletes in your browser" },
   { name: "agentic-coding-rl", description: "an RL environment for training agentic coding models, one rung at a time" },
   { name: "zidane-agent-flow", description: "watch a coding agent think, live, as a tree, timeline, and graph" },
