@@ -1,9 +1,11 @@
 import Image from "next/image";
 import { Playground } from "@/components/playground";
+import { NavMenu, NavRail, ReadingProgress } from "@/components/site-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Section, TypedSequence } from "@/components/typed";
 import {
   connections,
+  entryId,
   ghostTyper,
   interests,
   journey,
@@ -66,11 +68,12 @@ function EntryBlock({ entry }: { entry: Entry }) {
   );
 }
 
-function EntryList({ entries }: { entries: Entry[] }) {
+/** `anchors` gives each entry an id, for sections whose entries the navigation links to. */
+function EntryList({ entries, anchors = false }: { entries: Entry[]; anchors?: boolean }) {
   return (
     <div className="space-y-4 border-l-2 border-term-border pl-2 sm:pl-4">
       {entries.map((entry, i) => (
-        <div key={entry.title} className="space-y-4">
+        <div key={entry.title} id={anchors ? entryId(entry) : undefined} className="jump-target space-y-4">
           {i > 0 && (
             <div className="text-term-border" aria-hidden="true">
               --------------------
@@ -88,20 +91,26 @@ const SECTION_COUNT = 10;
 export function Portfolio() {
   return (
     <div className="min-h-screen px-2 pb-4 text-sm sm:px-4 sm:text-base">
-      <div className="mx-auto max-w-4xl">
-        <header className="sticky top-0 z-10 flex items-center gap-2 rounded-b-none border border-term-border bg-term-chrome p-3 sm:rounded-t-lg">
-          <div className="flex gap-2" aria-hidden="true">
-            <div className="h-3 w-3 rounded-full bg-[#ff5f56]" />
-            <div className="h-3 w-3 rounded-full bg-[#ffbd2e]" />
-            <div className="h-3 w-3 rounded-full bg-[#27c93f]" />
+      {/* The terminal and, on wide screens, the page's map beside it. */}
+      <div className="mx-auto flex max-w-[72rem] items-start justify-center gap-8">
+       <div className="min-w-0 max-w-4xl flex-1">
+        <header className="sticky top-0 z-10 rounded-b-none border border-term-border bg-term-chrome sm:rounded-t-lg">
+          <div className="flex items-center gap-2 p-3">
+            <div className="flex gap-2" aria-hidden="true">
+              <div className="h-3 w-3 rounded-full bg-[#ff5f56]" />
+              <div className="h-3 w-3 rounded-full bg-[#ffbd2e]" />
+              <div className="h-3 w-3 rounded-full bg-[#27c93f]" />
+            </div>
+            <span className="ml-2 hidden text-sm text-term-muted sm:inline">thomas@portfolio:~$</span>
+            <ThemeToggle />
           </div>
-          <span className="ml-2 hidden text-sm text-term-muted sm:inline">thomas@portfolio:~$</span>
-          <ThemeToggle />
+          <NavMenu />
+          <ReadingProgress />
         </header>
 
         <main className="rounded-b-lg border-x border-b border-term-border bg-term-bg p-3 sm:p-6">
           <TypedSequence count={SECTION_COUNT}>
-            <Section index={0} command="whoami">
+            <Section index={0} command="whoami" id="about">
               <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center">
                 <Image
                   src={profile.avatar}
@@ -132,7 +141,7 @@ export function Portfolio() {
               <p className="leading-relaxed">{profile.intro}</p>
             </Section>
 
-            <Section index={2} command="ls connections/">
+            <Section index={2} command="ls connections/" id="contact">
               <div className="space-y-1">
                 {connections.map((link) => (
                   <div key={link.href}>
@@ -147,19 +156,19 @@ export function Portfolio() {
               <div className="mt-1">{profile.location}</div>
             </Section>
 
-            <Section index={4} command="cat work/stackblitz.md">
-              <EntryList entries={stackblitz} />
+            <Section index={4} command="cat work/stackblitz.md" id="work">
+              <EntryList entries={stackblitz} anchors />
             </Section>
 
-            <Section index={5} command="cat projects/ghost-typer.md">
+            <Section index={5} command="cat projects/ghost-typer.md" id="ghost-typer">
               <EntryList entries={[ghostTyper]} />
             </Section>
 
-            <Section index={6} command="cat life/journey.txt">
-              <EntryList entries={journey} />
+            <Section index={6} command="cat life/journey.txt" id="career">
+              <EntryList entries={journey} anchors />
             </Section>
 
-            <Section index={7} command="ls projects/">
+            <Section index={7} command="ls projects/" id="projects">
               <p className="leading-relaxed">{projectsIntro}</p>
               <div className="mt-2 space-y-1">
                 {projects.map(({ name, description, href }) => (
@@ -174,11 +183,11 @@ export function Portfolio() {
               </div>
             </Section>
 
-            <Section index={8} command="cat life/interests.txt">
+            <Section index={8} command="cat life/interests.txt" id="interests">
               <EntryList entries={interests} />
             </Section>
 
-            <Section index={9} command="./ghost-typer">
+            <Section index={9} command="./ghost-typer" id="playground">
               {/* Set at build time: the analyst answers only when a key is configured.
                   Only this yes/no reaches the browser, never the keys. */}
               <Playground
@@ -187,6 +196,8 @@ export function Portfolio() {
             </Section>
           </TypedSequence>
         </main>
+       </div>
+        <NavRail />
       </div>
     </div>
   );

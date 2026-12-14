@@ -36,12 +36,15 @@ export function TypedSequence({ count, children }: { count: number; children: Re
     const frame = requestAnimationFrame(() => setActive(animate ? 0 : count));
     if (!animate) return () => cancelAnimationFrame(frame);
 
-    // Any key press skips the intro, so nobody has to wait for it.
+    // Any key press skips the intro, so nobody has to wait for it. So does
+    // jumping somewhere with the navigation, which sends "skip-intro".
     const skip = () => setActive(count);
     window.addEventListener("keydown", skip, { once: true });
+    window.addEventListener("skip-intro", skip, { once: true });
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", skip);
+      window.removeEventListener("skip-intro", skip);
     };
   }, [count]);
 
@@ -67,10 +70,13 @@ export function TypedSequence({ count, children }: { count: number; children: Re
 export function Section({
   index,
   command,
+  id,
   children,
 }: {
   index: number;
   command: string;
+  /** An anchor, when the navigation links here. */
+  id?: string;
   children: ReactNode;
 }) {
   const { active, advance } = useContext(SequenceContext);
@@ -123,7 +129,7 @@ export function Section({
   }, [state, command, index, advance]);
 
   return (
-    <section data-state={state} className="mb-8">
+    <section id={id} data-state={state} className="jump-target mb-8">
       <div ref={commandRef}>
         <Prompt />{" "}
         <span className="text-term-strong">
