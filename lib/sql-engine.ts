@@ -2,15 +2,10 @@
 // The database lives in a background worker (public/farmstand-worker.js): real
 // SQLite, loaded the first time it is needed.
 
-export type QueryResult = {
-  columns: string[];
-  rows: (string | number | null)[][];
-  /** Rows the query produced; `rows` holds at most MAX_ROWS of them. */
-  total: number;
-  ms: number;
-};
+import { MAX_RESULT_ROWS, type QueryResult } from "@/lib/agent-protocol";
 
-const MAX_ROWS = 200;
+export type { QueryResult };
+
 const TIME_LIMIT_MS = 3000;
 
 type Reply = { id: number; ok: boolean; error?: string } & Partial<QueryResult>;
@@ -65,7 +60,7 @@ export async function runSql(sql: string): Promise<QueryResult> {
     }, TIME_LIMIT_MS);
   });
   try {
-    const reply = await Promise.race([send({ sql, maxRows: MAX_ROWS }), tooSlow]);
+    const reply = await Promise.race([send({ sql, maxRows: MAX_RESULT_ROWS }), tooSlow]);
     return {
       columns: reply.columns ?? [],
       rows: reply.rows ?? [],

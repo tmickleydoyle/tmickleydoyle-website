@@ -11,10 +11,12 @@ import {
   MAX_MODEL_TURNS,
   MAX_TOOL_OUTPUT_CHARS,
   type AgentMessage,
-  type ToolCall,
+  type AssistantMessage,
+  type PreviousExchange,
+  type QueryResult,
+  type RunSql,
 } from "@/lib/agent-protocol";
-import { FARMSTAND_TABLES } from "@/lib/farmstand";
-import { runSql, type QueryResult } from "@/lib/sql-engine";
+import { describeCall, runTool, type ToolOutcome } from "@/lib/agent-tools";
 
 /** One tool call, for the terminal: what was asked for and what came back. */
 export type TraceItem = {
@@ -28,7 +30,7 @@ export type TraceItem = {
 export type AgentAnswer = {
   /** The model's own words, or "" if it ran out of turns before answering. */
   answer: string;
-  /** The last query that worked, and what it returned: the data behind the answer. */
+  /** The rows behind the answer and the SQL that produced them. */
   sql?: string;
   result?: QueryResult;
   modelTurns: number;
@@ -37,110 +39,108 @@ export type AgentAnswer = {
 };
 
 export class AgentError extends Error {
-  constructor(public readonly reason: "slow-down" | "unavailable") {
+  constructor(public readonly reason: "slow-down" | "unavailable" | "stopped") {
     super(reason);
   }
 }
 
-const ROWS_FOR_THE_MODEL = 20;
-const rowCount = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "row" : "rows"}`;
-const schema = () => FARMSTAND_TABLES.map((t) => `${t.name}(${t.columns})`).join("\n");
-const asText = ({ columns, rows }: QueryResult, limit: number) =>
-  [columns.join(" | "), ...rows.slice(0, limit).map((row) => row.join(" | "))].join("\n");
+/** The two things the loop needs from outside: a model to ask and a database to query. */
+export type AgentDeps = {
+  askModel: (messages: AgentMessage[], previous?: PreviousExchange, signal?: AbortSignal) => Promise<AssistantMessage>;
+  runSql: RunSql;
+};
 
-type ToolOutcome = { forModel: string; summary: string; failed?: boolean; result?: QueryResult };
+export type AgentOptions = {
+  /** Called every time a tool call starts or ends. */
+  onTrace?: (trace: TraceItem[]) => void;
+  /** The question before this one, for follow-ups. */
+  previous?: PreviousExchange;
+  /** Abort to stop the run; it then throws AgentError("stopped"). */
+  signal?: AbortSignal;
+};
 
-// The tools. Each returns what the model will read and a short line for the terminal.
-async function runTool(call: ToolCall): Promise<ToolOutcome> {
-  let args: { table?: unknown; sql?: unknown } = {};
-  try {
-    args = JSON.parse(call.arguments || "{}");
-  } catch {
-    // Arguments that aren't JSON are treated as none.
-  }
+const TURN_TIMEOUT_MS = 40_000;
+const RETRY_AFTER_MS = 600;
 
-  try {
-    if (call.name === "list_tables") {
-      const counts = await runSql(
-        FARMSTAND_TABLES.map((t) => `SELECT COUNT(*) FROM ${t.name}`).join(" UNION ALL ")
-      );
-      const lines = FARMSTAND_TABLES.map((t, i) => `${t.name}(${t.columns}), ${counts.rows[i][0]} rows`);
-      return { forModel: lines.join("\n"), summary: `${lines.length} tables` };
+/** The caller's stop signal plus a time limit. Older browsers can't combine the two, and get the stop signal alone. */
+function withTimeLimit(signal?: AbortSignal): AbortSignal {
+  const limit = AbortSignal.timeout(TURN_TIMEOUT_MS);
+  if (!signal) return limit;
+  return "any" in AbortSignal ? AbortSignal.any([signal, limit]) : signal;
+}
+
+/** The model, as the browser reaches it. One retry if the server stumbles. */
+export async function askOverHttp(
+  messages: AgentMessage[],
+  previous?: PreviousExchange,
+  signal?: AbortSignal
+): Promise<AssistantMessage> {
+  for (let attempt = 1; ; attempt++) {
+    let status = 0;
+    try {
+      const res = await fetch("/api/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages, previous }),
+        signal: withTimeLimit(signal),
+      });
+      if (res.ok) return (await res.json()).message;
+      status = res.status;
+    } catch {
+      // A dropped connection or a timeout: handled like a server error below.
     }
-
-    if (call.name === "sample_rows") {
-      const table = FARMSTAND_TABLES.find((t) => t.name === args.table);
-      if (!table) {
-        return { forModel: `No such table. The tables are:\n${schema()}`, summary: "no such table", failed: true };
-      }
-      const sample = await runSql(`SELECT * FROM ${table.name} LIMIT 3`);
-      return { forModel: asText(sample, 3), summary: rowCount(sample.rows.length) };
-    }
-
-    const result = await runSql(String(args.sql ?? ""));
-    return {
-      forModel: `${rowCount(result.total)}\n${asText(result, ROWS_FOR_THE_MODEL)}`,
-      summary: `${rowCount(result.total)} in ${result.ms < 10 ? result.ms.toFixed(1) : Math.round(result.ms)} ms`,
-      result,
-    };
-  } catch (error) {
-    // A failed query isn't the end: the model gets the error and the real
-    // column names, and usually fixes its own mistake on the next turn.
-    const message = (error as Error).message;
-    return { forModel: `${message}\nThe tables are:\n${schema()}`, summary: message, failed: true };
+    if (signal?.aborted) throw new AgentError("stopped");
+    if (status === 429) throw new AgentError("slow-down");
+    // Anything else in the 4xx range is our own request being wrong; retrying won't help.
+    if ((status >= 400 && status < 500) || attempt === 2) throw new AgentError("unavailable");
+    await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
   }
 }
 
-function describeCall(call: ToolCall): Pick<TraceItem, "call" | "sql"> {
-  let args: { table?: unknown; sql?: unknown } = {};
-  try {
-    args = JSON.parse(call.arguments || "{}");
-  } catch {
-    // Shown without arguments.
-  }
-  if (call.name === "run_sql") return { call: "run_sql", sql: String(args.sql ?? "").trim() };
-  if (call.name === "sample_rows") return { call: `sample_rows(${String(args.table ?? "")})` };
-  return { call: `${call.name}()` };
-}
-
-async function askModel(messages: AgentMessage[]): Promise<Extract<AgentMessage, { role: "assistant" }>> {
-  const res = await fetch("/api/agent", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages }),
-  });
-  if (res.status === 429) throw new AgentError("slow-down");
-  if (!res.ok) throw new AgentError("unavailable");
-  return (await res.json()).message;
-}
-
-/** Answer one question. `onTrace` is called every time a tool call starts or ends. */
-export async function runAgent(
-  question: string,
-  onTrace: (trace: TraceItem[]) => void
-): Promise<AgentAnswer> {
+/** Answer one question. */
+export async function runAgent(question: string, deps: AgentDeps, options: AgentOptions = {}): Promise<AgentAnswer> {
+  const { onTrace = () => {}, previous, signal } = options;
   const started = performance.now();
   const messages: AgentMessage[] = [{ role: "user", content: question }];
+  const alreadyRun = new Map<string, ToolOutcome>();
   let trace: TraceItem[] = [];
-  let sql: string | undefined;
-  let result: QueryResult | undefined;
+  // What the reader will be shown: the last query that worked or, if the model
+  // never ran one, the last table it peeked at.
+  let shown: Pick<ToolOutcome, "result" | "sql" | "from"> = {};
+  const finish = (answer: string, modelTurns: number): AgentAnswer => ({
+    answer,
+    sql: shown.sql,
+    result: shown.result,
+    modelTurns,
+    ms: performance.now() - started,
+  });
 
   for (let turn = 1; turn <= MAX_MODEL_TURNS; turn++) {
-    const reply = await askModel(messages);
+    if (signal?.aborted) throw new AgentError("stopped");
+    const reply = await deps.askModel(messages, previous, signal);
     messages.push(reply);
-    if (!reply.tool_calls?.length) {
-      return { answer: reply.content.trim(), sql, result, modelTurns: turn, ms: performance.now() - started };
-    }
+    if (!reply.tool_calls?.length) return finish(reply.content.trim(), turn);
 
     for (const call of reply.tool_calls) {
+      if (signal?.aborted) throw new AgentError("stopped");
       const item: TraceItem = { id: call.id, ...describeCall(call), state: "running", summary: "" };
       trace = [...trace, item];
       onTrace(trace);
 
-      const outcome = await runTool(call);
-      if (outcome.result) {
-        sql = item.sql;
-        result = outcome.result;
+      // A model that repeats itself gets told so, instead of the same rows again.
+      const key = `${call.name}:${call.arguments}`;
+      const before = alreadyRun.get(key);
+      const outcome: ToolOutcome = before
+        ? {
+            ...before,
+            forModel: `You already ran this, and it returned:\n${before.forModel}\nDon't run it again. Answer the question, or try something different.`,
+            summary: "same as before",
+          }
+        : await runTool(call, deps.runSql);
+      alreadyRun.set(key, before ?? outcome);
+
+      if (outcome.result && (outcome.from === "query" || shown.from !== "query")) {
+        shown = { result: outcome.result, sql: outcome.sql, from: outcome.from };
       }
       trace = trace.map((t) =>
         t === item ? { ...item, state: outcome.failed ? "failed" : "done", summary: outcome.summary } : t
@@ -153,5 +153,5 @@ export async function runAgent(
       });
     }
   }
-  return { answer: "", sql, result, modelTurns: MAX_MODEL_TURNS, ms: performance.now() - started };
+  return finish("", MAX_MODEL_TURNS);
 }
