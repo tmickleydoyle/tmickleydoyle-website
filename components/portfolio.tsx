@@ -1,6 +1,7 @@
 import Image from "next/image";
+import { Playground } from "@/components/playground";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { Prompt, Section, TypedSequence } from "@/components/typed";
+import { Section, TypedSequence } from "@/components/typed";
 import {
   connections,
   ghostTyper,
@@ -82,7 +83,7 @@ function EntryList({ entries }: { entries: Entry[] }) {
   );
 }
 
-const SECTION_COUNT = 9;
+const SECTION_COUNT = 10;
 
 export function Portfolio() {
   return (
@@ -176,11 +177,12 @@ export function Portfolio() {
             <Section index={8} command="cat life/interests.txt">
               <EntryList entries={interests} />
             </Section>
-          </TypedSequence>
 
-          <div>
-            <Prompt /> <span className="term-cursor" aria-hidden="true" />
-          </div>
+            <Section index={9} command="./ghost-typer">
+              {/* Set at build time: Enter writes SQL only when a key is configured. */}
+              <Playground sqlEnabled={Boolean(process.env.OLLAMA_API_KEY)} />
+            </Section>
+          </TypedSequence>
         </main>
       </div>
     </div>
