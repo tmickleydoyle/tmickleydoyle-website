@@ -1,4 +1,4 @@
-import { FARMSTAND_TABLES, MAX_QUESTION_CHARS } from "@/lib/farmstand";
+import { FARMSTAND_TABLES, MAX_QUESTION_CHARS, PRODUCT_CATEGORIES } from "@/lib/farmstand";
 
 export const maxDuration = 30;
 
@@ -85,12 +85,13 @@ const SYSTEM_PROMPT = `You write SQL for farmstand.db, a small SQLite database f
 Tables:
 ${FARMSTAND_TABLES.map((t) => `${t.name}(${t.columns})`).join("\n")}
 
-Notes: dates are ISO text (YYYY-MM-DD). For relative dates such as today, last week or this month, use SQLite's date('now', ...) functions. products.grower_id, orders.customer_id, order_items.order_id and order_items.product_id are foreign keys. Sales are quantity * unit_price.
+Notes: products.category is one of ${PRODUCT_CATEGORIES.join(", ")}. Dates are ISO text (YYYY-MM-DD). For relative dates such as today, last week or this month, use SQLite's date('now', ...) functions. products.grower_id, orders.customer_id, order_items.order_id and order_items.product_id are foreign keys. Sales are quantity * unit_price.
 
 Rules:
 - Reply with exactly one SQLite query and nothing else: no explanation, no markdown, no code fences.
 - Use only the tables and columns above. Never write statements that change data.
 - Format it over a few short lines.
+- The result is drawn as a small chart. For a breakdown or ranking, return one label column and one number column with plain names (for example month and total_sales), sorted sensibly, and at most 15 rows unless it is a series over time.
 - If the request can't be answered from this schema, or isn't a question about this data, reply with a single SQL comment line starting with "-- " that says what farmstand.db can answer.`;
 
 function underRateLimit(visitor: string): boolean {

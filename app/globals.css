@@ -60,8 +60,21 @@ html[data-typing] [data-state="typing"] .term-out {
   }
 }
 
+/* Bars in a query report grow in from the left. */
+.term-bar {
+  transform-origin: left;
+  animation: term-grow 0.5s ease-out both;
+}
+
+@keyframes term-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .term-cursor {
+  .term-cursor,
+  .term-bar {
     animation: none;
   }
 }

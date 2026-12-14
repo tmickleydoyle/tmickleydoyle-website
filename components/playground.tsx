@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { ReportView } from "@/components/report";
 import type { CompiledAutocomplete } from "@/lib/ghost-typer/autocomplete";
 import { FARMSTAND_TABLES, MAX_QUESTION_CHARS } from "@/lib/farmstand";
+import { runSql, startEngine, type QueryResult } from "@/lib/sql-engine";
 
 // The 10.7 MB browser build, pinned to one commit so it always matches the
 // vendored runtime in lib/ghost-typer.
@@ -11,11 +13,42 @@ const MODEL_URL =
 const MODEL_BYTES = 10_688_120;
 
 // Questions the model completes well; a click types one out, guesses and all.
+// Their SQL is built in, so they run instantly, for free, and without an API key.
 const EXAMPLES = [
-  { label: "orders per customer", question: "what is the total number of orders for each customer" },
-  { label: "average price by category", question: "what is the average price of the products in each category" },
-  { label: "sales by month", question: "can you show me the total sales for each month" },
+  {
+    label: "orders per customer",
+    question: "what is the total number of orders for each customer",
+    sql: `SELECT c.name AS customer, COUNT(o.id) AS orders
+FROM customers c
+JOIN orders o ON o.customer_id = c.id
+GROUP BY c.id
+ORDER BY orders DESC
+LIMIT 12;`,
+  },
+  {
+    label: "average price by category",
+    question: "what is the average price of the products in each category",
+    sql: `SELECT category, ROUND(AVG(price), 2) AS average_price
+FROM products
+GROUP BY category
+ORDER BY average_price DESC;`,
+  },
+  {
+    label: "sales by month",
+    question: "can you show me the total sales for each month",
+    sql: `SELECT substr(o.ordered_on, 1, 7) AS month,
+       ROUND(SUM(i.quantity * i.unit_price), 2) AS total_sales
+FROM orders o
+JOIN order_items i ON i.order_id = o.id
+GROUP BY month
+ORDER BY month;`,
+  },
 ];
+
+const normalize = (question: string) => question.trim().replace(/\s+/g, " ").toLowerCase();
+const builtInSql = (question: string) => EXAMPLES.find((e) => e.question === normalize(question))?.sql;
+// A reply that is only SQL comments is the model declining; there is nothing to run.
+const isOnlyComments = (sql: string) => sql.split("\n").every((line) => !line.trim() || line.trim().startsWith("--"));
 
 type Load =
   | { state: "idle" }
@@ -27,11 +60,14 @@ type Load =
 // confident, or the guess it kept to itself when it isn't.
 type Hint = { ghost: string; prob: number; guess: string; guessProb: number; ms: number };
 
+// One question's trip: the SQL is written, then run, then reported on.
 type Run = {
   id: number;
   question: string;
   sql: string;
-  state: "writing" | "done" | "failed" | "slow-down";
+  state: "writing" | "running" | "done" | "failed" | "slow-down";
+  result?: QueryResult;
+  runError?: string;
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -203,39 +239,54 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
     }
   };
 
-  const writeSql = async () => {
+  const busy = runs.some((run) => run.state === "writing" || run.state === "running");
+
+  // Question in, small report out: get the SQL (built in for the examples,
+  // otherwise written by the model), run it here in the tab, show what came back.
+  const answer = async () => {
     const question = valueRef.current.trim();
-    if (!sqlEnabled || !question || runs.some((run) => run.state === "writing")) return;
+    const builtIn = builtInSql(question);
+    if (!question || (!builtIn && !sqlEnabled) || busy) return;
     playRef.current += 1;
     const id = (runIdRef.current += 1);
-    const update = (change: (run: Run) => Run) =>
-      setRuns((all) => all.map((run) => (run.id === id ? change(run) : run)));
-    setRuns((all) => [...all.slice(-2), { id, question, sql: "", state: "writing" }]);
+    const update = (change: Partial<Run>) =>
+      setRuns((all) => all.map((run) => (run.id === id ? { ...run, ...change } : run)));
+    setRuns((all) => [...all.slice(-1), { id, question, sql: "", state: "writing" }]);
     show("");
+    // Load the database while the SQL is being written, so neither waits on the other.
+    startEngine().catch(() => {});
 
-    try {
-      // Same spelling, same URL: a repeated question comes from the cache
-      // instead of costing another call to the model.
-      const q = question.replace(/\s+/g, " ").toLowerCase();
-      const res = await fetch(`/api/sql?q=${encodeURIComponent(q)}`);
-      if (res.status === 429) {
-        update((run) => ({ ...run, state: "slow-down" }));
-        return;
+    let sql = builtIn ?? "";
+    if (!sql) {
+      try {
+        // Same spelling, same URL: a repeated question comes from the cache
+        // instead of costing another call to the model.
+        const res = await fetch(`/api/sql?q=${encodeURIComponent(normalize(question))}`);
+        if (res.status === 429) return update({ state: "slow-down" });
+        if (!res.ok) throw new Error(`SQL request failed: ${res.status}`);
+        sql = (await res.text()).trim();
+        if (!sql) throw new Error("SQL reply was empty");
+      } catch {
+        return update({ state: "failed" });
       }
-      if (!res.ok) throw new Error(`SQL request failed: ${res.status}`);
-      const sql = (await res.text()).trim();
-      if (!sql) throw new Error("SQL reply was empty");
-      // The answer arrives whole; print it the way a terminal would.
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        for (let shown = 4; shown < sql.length; shown += 4) {
-          update((run) => ({ ...run, sql: sql.slice(0, shown) }));
-          await sleep(14);
-        }
-      }
-      update((run) => ({ ...run, sql, state: "done" }));
-    } catch {
-      update((run) => ({ ...run, state: "failed" }));
     }
+
+    // The SQL arrives whole; print it the way a terminal would.
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      for (let shown = 4; shown < sql.length; shown += 4) {
+        update({ sql: sql.slice(0, shown) });
+        await sleep(14);
+      }
+    }
+    if (isOnlyComments(sql)) return update({ sql, state: "done" });
+
+    update({ sql, state: "running" });
+    try {
+      update({ result: await runSql(sql), state: "done" });
+    } catch (error) {
+      update({ runError: (error as Error).message, state: "done" });
+    }
+    inputRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -245,7 +296,7 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
       accept();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      writeSql();
+      answer();
     } else if (event.key === "Escape") {
       playRef.current += 1;
       show("");
@@ -268,19 +319,24 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
 
   const total = counts.typed + counts.saved;
   const head = accepted ? value.slice(0, value.length - accepted.length) : value;
-  const writing = runs.some((run) => run.state === "writing");
+  const canAnswer = Boolean(value.trim()) && !busy && (sqlEnabled || Boolean(builtInSql(value)));
 
   return (
     <div ref={rootRef}>
       <p className="leading-relaxed">
         This is ghost-typer, running in your browser tab. Type a question for the farm stand&apos;s
         database: the gray text is its guess, and it only guesses when it&apos;s confident.{" "}
-        <span className="text-term-strong">Tab</span> takes the guess.
-        {sqlEnabled && (
+        <span className="text-term-strong">Tab</span> takes the guess.{" "}
+        {sqlEnabled ? (
           <>
-            {" "}
             <span className="text-term-strong">Enter</span> hands your question to a bigger model
-            that writes the SQL. Nothing is run; the database is made up.
+            that writes the SQL, then the SQL runs right here on made-up data and you get a small
+            report.
+          </>
+        ) : (
+          <>
+            Pick an example and press <span className="text-term-strong">Enter</span>: its SQL runs
+            right here on made-up data and you get a small report.
           </>
         )}
       </p>
@@ -321,7 +377,7 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
                 <span className="text-term-prompt">farmstand.db&gt;</span>{" "}
                 <span className="text-term-muted">{run.question}</span>
               </div>
-              <pre className="mt-1 whitespace-pre-wrap break-words font-mono leading-relaxed text-term-strong">
+              <pre className="mt-1 whitespace-pre-wrap break-words font-mono leading-relaxed text-term-strong [font-variant-ligatures:none]">
                 {run.state === "failed" ? (
                   <span className="text-term-muted">
                     -- the SQL writer is offline right now; the autocomplete still works
@@ -334,6 +390,13 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
                   run.sql || <span className="animate-pulse text-term-muted">-- writing SQL...</span>
                 )}
               </pre>
+              {run.state === "running" && (
+                <p className="mt-2 animate-pulse text-term-muted">running it in your tab...</p>
+              )}
+              {run.result && <ReportView result={run.result} />}
+              {run.runError && (
+                <p className="mt-2 leading-relaxed text-term-strong">{run.runError}</p>
+              )}
             </div>
           ))}
         </div>
@@ -407,7 +470,7 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
             saved {counts.saved} of {total} keystrokes ({percent(counts.saved / total)})
           </span>
         )}
-        {sqlEnabled && value.trim() && !writing && <span>enter ↵ for the SQL</span>}
+        {canAnswer && <span>enter ↵ to run it</span>}
       </div>
     </div>
   );
