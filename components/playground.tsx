@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ReportView } from "@/components/report";
+import { AgentError, runAgent, type TraceItem } from "@/lib/agent";
 import type { CompiledAutocomplete } from "@/lib/ghost-typer/autocomplete";
 import { FARMSTAND_TABLES, MAX_QUESTION_CHARS } from "@/lib/farmstand";
 import { runSql, startEngine, type QueryResult } from "@/lib/sql-engine";
@@ -47,8 +48,6 @@ ORDER BY month;`,
 
 const normalize = (question: string) => question.trim().replace(/\s+/g, " ").toLowerCase();
 const builtInSql = (question: string) => EXAMPLES.find((e) => e.question === normalize(question))?.sql;
-// A reply that is only SQL comments is the model declining; there is nothing to run.
-const isOnlyComments = (sql: string) => sql.split("\n").every((line) => !line.trim() || line.trim().startsWith("--"));
 
 type Load =
   | { state: "idle" }
@@ -60,15 +59,26 @@ type Load =
 // confident, or the guess it kept to itself when it isn't.
 type Hint = { ghost: string; prob: number; guess: string; guessProb: number; ms: number };
 
-// One question's trip: the SQL is written, then run, then reported on.
+// One question's trip: the tool calls made along the way, then what came of them.
 type Run = {
   id: number;
   question: string;
-  sql: string;
-  state: "writing" | "running" | "done" | "failed" | "slow-down";
+  state: "working" | "done" | "failed" | "slow-down";
+  trace: TraceItem[];
+  /** The analyst's own sentence, when it gave a usable one. */
+  answer?: string;
+  /** The rows behind the answer. */
   result?: QueryResult;
-  runError?: string;
+  note?: string;
 };
+
+// The model is asked for a sentence or two. If it sends a table or a list
+// anyway, the report writes its own sentence from the rows instead.
+function usableAnswer(answer: string): string | undefined {
+  const text = answer.replace(/\*\*|`/g, "").trim();
+  if (!text || text.length > 500 || text.includes("|") || /\n\s*([-*•]|\d+[.)])\s/.test(text)) return undefined;
+  return text.replace(/\s+/g, " ");
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // The uneven gap between a person's keystrokes.
@@ -120,7 +130,7 @@ function describe(model: CompiledAutocomplete, text: string): Hint | null {
   return { ghost, prob, guess: partial + rest.trim(), guessProb: steps[first].prob, ms };
 }
 
-export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
+export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
   const [load, setLoad] = useState<Load>({ state: "idle" });
   const [value, setValue] = useState("");
   const [hint, setHint] = useState<Hint | null>(null);
@@ -239,54 +249,52 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
     }
   };
 
-  const busy = runs.some((run) => run.state === "writing" || run.state === "running");
+  const busy = runs.some((run) => run.state === "working");
 
-  // Question in, small report out: get the SQL (built in for the examples,
-  // otherwise written by the model), run it here in the tab, show what came back.
+  // Question in, small report out. With a model configured, the analyst in
+  // lib/agent.ts works it out with tools, and each tool call is shown as it
+  // happens. The examples also carry their own SQL, so they still run when no
+  // model is available.
   const answer = async () => {
     const question = valueRef.current.trim();
     const builtIn = builtInSql(question);
-    if (!question || (!builtIn && !sqlEnabled) || busy) return;
+    if (!question || (!builtIn && !agentEnabled) || busy) return;
     playRef.current += 1;
     const id = (runIdRef.current += 1);
     const update = (change: Partial<Run>) =>
       setRuns((all) => all.map((run) => (run.id === id ? { ...run, ...change } : run)));
-    setRuns((all) => [...all.slice(-1), { id, question, sql: "", state: "writing" }]);
+    setRuns((all) => [...all.slice(-1), { id, question, state: "working", trace: [] }]);
     show("");
-    // Load the database while the SQL is being written, so neither waits on the other.
+    // Load the database while the model reads the question, so neither waits on the other.
     startEngine().catch(() => {});
+    const finish = (change: Partial<Run>) => {
+      update({ ...change, state: "done" });
+      inputRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
 
-    let sql = builtIn ?? "";
-    if (!sql) {
+    if (agentEnabled) {
       try {
-        // Same spelling, same URL: a repeated question comes from the cache
-        // instead of costing another call to the model.
-        const res = await fetch(`/api/sql?q=${encodeURIComponent(normalize(question))}`);
-        if (res.status === 429) return update({ state: "slow-down" });
-        if (!res.ok) throw new Error(`SQL request failed: ${res.status}`);
-        sql = (await res.text()).trim();
-        if (!sql) throw new Error("SQL reply was empty");
-      } catch {
-        return update({ state: "failed" });
+        const done = await runAgent(question, (trace) => update({ trace }));
+        return finish({
+          answer: usableAnswer(done.answer),
+          result: done.result,
+          note: `${done.modelTurns} turns of the model, ${(done.ms / 1000).toFixed(1)} s in all`,
+        });
+      } catch (error) {
+        if (error instanceof AgentError && error.reason === "slow-down") return update({ state: "slow-down" });
+        if (!builtIn) return update({ state: "failed" });
       }
     }
 
-    // The SQL arrives whole; print it the way a terminal would.
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      for (let shown = 4; shown < sql.length; shown += 4) {
-        update({ sql: sql.slice(0, shown) });
-        await sleep(14);
-      }
-    }
-    if (isOnlyComments(sql)) return update({ sql, state: "done" });
-
-    update({ sql, state: "running" });
+    const step: TraceItem = { id: "built-in", call: "run_sql", sql: builtIn, state: "running", summary: "" };
+    update({ trace: [step] });
     try {
-      update({ result: await runSql(sql), state: "done" });
+      const result = await runSql(builtIn ?? "");
+      const ms = result.ms < 10 ? result.ms.toFixed(1) : Math.round(result.ms);
+      finish({ trace: [{ ...step, state: "done", summary: `${result.total} rows in ${ms} ms` }], result });
     } catch (error) {
-      update({ runError: (error as Error).message, state: "done" });
+      finish({ trace: [{ ...step, state: "failed", summary: (error as Error).message }] });
     }
-    inputRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -319,7 +327,7 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
 
   const total = counts.typed + counts.saved;
   const head = accepted ? value.slice(0, value.length - accepted.length) : value;
-  const canAnswer = Boolean(value.trim()) && !busy && (sqlEnabled || Boolean(builtInSql(value)));
+  const canAnswer = Boolean(value.trim()) && !busy && (agentEnabled || Boolean(builtInSql(value)));
 
   return (
     <div ref={rootRef}>
@@ -327,11 +335,11 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
         This is ghost-typer, running in your browser tab. Type a question for the farm stand&apos;s
         database: the gray text is its guess, and it only guesses when it&apos;s confident.{" "}
         <span className="text-term-strong">Tab</span> takes the guess.{" "}
-        {sqlEnabled ? (
+        {agentEnabled ? (
           <>
             <span className="text-term-strong">Enter</span> hands your question to a bigger model
-            that writes the SQL, then the SQL runs right here on made-up data and you get a small
-            report.
+            with three tools. It looks at the tables, writes SQL, runs it right here on made-up
+            data, and reports back. Each tool call prints as it happens.
           </>
         ) : (
           <>
@@ -377,26 +385,53 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
                 <span className="text-term-prompt">farmstand.db&gt;</span>{" "}
                 <span className="text-term-muted">{run.question}</span>
               </div>
-              <pre className="mt-1 whitespace-pre-wrap break-words font-mono leading-relaxed text-term-strong [font-variant-ligatures:none]">
-                {run.state === "failed" ? (
-                  <span className="text-term-muted">
-                    -- the SQL writer is offline right now; the autocomplete still works
+
+              {run.trace.map((step) => (
+                <div key={step.id} className="mt-1 leading-relaxed">
+                  <span className="text-term-faint" aria-hidden="true">
+                    →{" "}
                   </span>
-                ) : run.state === "slow-down" ? (
-                  <span className="text-term-muted">
-                    -- that&apos;s a lot of questions; give it a minute and ask again
+                  <span className="text-term-accent">{step.call}</span>{" "}
+                  <span
+                    className={
+                      step.state === "running"
+                        ? "animate-pulse text-term-muted"
+                        : step.state === "failed"
+                          ? "text-term-strong"
+                          : "text-term-muted"
+                    }
+                  >
+                    {step.state === "running" ? "running..." : step.summary}
                   </span>
+                  {step.sql && (
+                    <pre className="whitespace-pre-wrap break-words pl-[2ch] font-mono text-term-strong [font-variant-ligatures:none]">
+                      {step.sql}
+                    </pre>
+                  )}
+                </div>
+              ))}
+
+              {run.state === "working" && !run.trace.some((step) => step.state === "running") && (
+                <p className="mt-1 animate-pulse text-term-muted">thinking...</p>
+              )}
+              {run.state === "failed" && (
+                <p className="mt-1 leading-relaxed text-term-muted">
+                  The analyst is offline right now. The autocomplete and the examples still work.
+                </p>
+              )}
+              {run.state === "slow-down" && (
+                <p className="mt-1 leading-relaxed text-term-muted">
+                  That&apos;s a lot of questions. Give it a minute and ask again.
+                </p>
+              )}
+              {run.state === "done" &&
+                (run.result ? (
+                  <ReportView result={run.result} answer={run.answer} note={run.note} />
                 ) : (
-                  run.sql || <span className="animate-pulse text-term-muted">-- writing SQL...</span>
-                )}
-              </pre>
-              {run.state === "running" && (
-                <p className="mt-2 animate-pulse text-term-muted">running it in your tab...</p>
-              )}
-              {run.result && <ReportView result={run.result} />}
-              {run.runError && (
-                <p className="mt-2 leading-relaxed text-term-strong">{run.runError}</p>
-              )}
+                  <p className="mt-2 leading-relaxed text-term-strong">
+                    {run.answer ?? "It ran out of turns before it had an answer."}
+                  </p>
+                ))}
             </div>
           ))}
         </div>
@@ -444,7 +479,7 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
             autoCapitalize="off"
             autoCorrect="off"
             autoComplete="off"
-            enterKeyHint={sqlEnabled ? "send" : "done"}
+            enterKeyHint={agentEnabled ? "send" : "done"}
             aria-label="Type a question for the farm stand database"
             aria-describedby="playground-status"
             className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent text-term-strong caret-term-prompt outline-none"
@@ -470,7 +505,7 @@ export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
             saved {counts.saved} of {total} keystrokes ({percent(counts.saved / total)})
           </span>
         )}
-        {canAnswer && <span>enter ↵ to run it</span>}
+        {canAnswer && <span>enter ↵ to ask</span>}
       </div>
     </div>
   );

@@ -179,10 +179,10 @@ export function Portfolio() {
             </Section>
 
             <Section index={9} command="./ghost-typer">
-              {/* Set at build time: Enter writes SQL only when a key is configured.
+              {/* Set at build time: the analyst answers only when a key is configured.
                   Only this yes/no reaches the browser, never the keys. */}
               <Playground
-                sqlEnabled={Boolean(process.env.OLLAMA_API_KEY || process.env.DEEPSEEK_API_KEY)}
+                agentEnabled={Boolean(process.env.OLLAMA_API_KEY || process.env.DEEPSEEK_API_KEY)}
               />
             </Section>
           </TypedSequence>

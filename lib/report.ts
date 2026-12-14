@@ -42,6 +42,16 @@ export function buildReport({ columns, rows }: QueryResult): Report {
   const value = columns.findLastIndex((name, i) => numeric[i] && !isIdColumn(name));
   const firstText = columns.findIndex((_, i) => !numeric[i]);
   const label = firstText >= 0 ? firstText : 0;
+  // One row with a name and a number ("who sold the most?") reads best as the number.
+  if (rows.length === 1 && value >= 0 && columns.length <= 2) {
+    const name = label !== value ? `${rows[0][label]}, ` : "";
+    return {
+      kind: "number",
+      label: name + columns[value].replace(/_/g, " "),
+      text: formatter(columns[value])(rows[0][value] as number),
+    };
+  }
+
   const plottable =
     rows.length >= 2 && value >= 0 && label !== value && rows.every((row) => (row[value] as number) >= 0);
   if (!plottable) return { kind: "table" };
