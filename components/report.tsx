@@ -1,8 +1,6 @@
 import { Fragment } from "react";
-import { buildReport, isIdColumn } from "@/lib/report";
-import type { QueryResult } from "@/lib/sql-engine";
-
-const MAX_TABLE_ROWS = 8;
+import type { QueryResult } from "@/lib/agent-protocol";
+import { buildReport } from "@/lib/report";
 
 const rowCount = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "row" : "rows"}`;
 
@@ -18,12 +16,10 @@ export function ReportView({ result, answer, note }: { result: QueryResult; answ
 
   return (
     <div className="mt-3 border-l-2 border-term-border pl-2 sm:pl-4">
-      {answer && <p className="mb-3 leading-relaxed text-term-strong">{answer}</p>}
-
-      {report.kind === "empty" && <p className="text-term-strong">No rows came back.</p>}
+      <p className="leading-relaxed text-term-strong">{answer ?? report.takeaway}</p>
 
       {report.kind === "number" && (
-        <p>
+        <p className="mt-3">
           <span className="text-2xl text-term-strong">{report.text}</span>{" "}
           <span className="text-term-muted">{report.label}</span>
         </p>
@@ -31,8 +27,7 @@ export function ReportView({ result, answer, note }: { result: QueryResult; answ
 
       {report.kind === "bars" && (
         <>
-          {!answer && <p className="mb-3 leading-relaxed text-term-strong">{report.takeaway}</p>}
-          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
+          <div className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
             {report.points.map((point, i) => (
               <Fragment key={i}>
                 <div className="max-w-[13ch] truncate text-term-muted sm:max-w-[24ch]">{point.label}</div>
@@ -53,34 +48,37 @@ export function ReportView({ result, answer, note }: { result: QueryResult; answ
       )}
 
       {report.kind === "table" && (
-        <div className="overflow-x-auto">
+        <div className="mt-3 overflow-x-auto">
           <table className="text-left">
             <thead>
               <tr>
-                {result.columns.map((column) => (
-                  <th key={column} className="pr-6 font-normal text-term-accent">
+                {report.columns.map((column, i) => (
+                  <th
+                    key={i}
+                    className={`whitespace-nowrap pr-6 font-normal text-term-accent ${report.alignRight[i] ? "text-right" : ""}`}
+                  >
                     {column}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {result.rows.slice(0, MAX_TABLE_ROWS).map((row, i) => (
+              {report.rows.map((row, i) => (
                 <tr key={i}>
                   {row.map((cell, j) => (
-                    <td key={j} className="whitespace-nowrap pr-6 text-term-strong">
-                      {/* Ids are names, not amounts: no thousands separators. */}
-                      {typeof cell === "number" && !isIdColumn(result.columns[j])
-                        ? cell.toLocaleString("en-US")
-                        : cell}
+                    <td
+                      key={j}
+                      className={`whitespace-nowrap pr-6 text-term-strong ${report.alignRight[j] ? "text-right tabular-nums" : ""}`}
+                    >
+                      {cell}
                     </td>
                   ))}
                 </tr>
               ))}
             </tbody>
           </table>
-          {result.total > MAX_TABLE_ROWS && (
-            <p className="mt-2 text-term-muted">first {MAX_TABLE_ROWS} shown</p>
+          {report.hidden > 0 && (
+            <p className="mt-2 text-term-muted">and {rowCount(report.hidden)} more, not shown</p>
           )}
         </div>
       )}

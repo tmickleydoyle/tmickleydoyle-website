@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ReportView } from "@/components/report";
-import { AgentError, runAgent, type TraceItem } from "@/lib/agent";
+import { AgentError, askOverHttp, runAgent, type TraceItem } from "@/lib/agent";
 import type { CompiledAutocomplete } from "@/lib/ghost-typer/autocomplete";
 import { FARMSTAND_TABLES, MAX_QUESTION_CHARS } from "@/lib/farmstand";
+import { usableAnswer } from "@/lib/report";
 import { runSql, startEngine, type QueryResult } from "@/lib/sql-engine";
 
 // The 10.7 MB browser build, pinned to one commit so it always matches the
@@ -63,22 +64,15 @@ type Hint = { ghost: string; prob: number; guess: string; guessProb: number; ms:
 type Run = {
   id: number;
   question: string;
-  state: "working" | "done" | "failed" | "slow-down";
+  state: "working" | "done" | "failed" | "slow-down" | "stopped";
   trace: TraceItem[];
   /** The analyst's own sentence, when it gave a usable one. */
   answer?: string;
-  /** The rows behind the answer. */
+  /** The rows behind the answer, and the query that produced them. */
+  sql?: string;
   result?: QueryResult;
   note?: string;
 };
-
-// The model is asked for a sentence or two. If it sends a table or a list
-// anyway, the report writes its own sentence from the rows instead.
-function usableAnswer(answer: string): string | undefined {
-  const text = answer.replace(/\*\*|`/g, "").trim();
-  if (!text || text.length > 500 || text.includes("|") || /\n\s*([-*•]|\d+[.)])\s/.test(text)) return undefined;
-  return text.replace(/\s+/g, " ");
-}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // The uneven gap between a person's keystrokes.
@@ -145,6 +139,10 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
   const loadingRef = useRef<Promise<CompiledAutocomplete | null> | null>(null);
   const valueRef = useRef("");
   const playRef = useRef(0);
+  // What was asked before, newest last: Up and Down walk through it, as in a shell.
+  const historyRef = useRef<{ asked: string[]; at: number }>({ asked: [], at: 0 });
+  // The run in progress, so Escape can stop it.
+  const stopRef = useRef<AbortController | null>(null);
   const acceptedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const runIdRef = useRef(0);
 
@@ -263,7 +261,12 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
     const id = (runIdRef.current += 1);
     const update = (change: Partial<Run>) =>
       setRuns((all) => all.map((run) => (run.id === id ? { ...run, ...change } : run)));
+    // The last finished answer goes along, so a follow-up ("who placed them?") makes sense.
+    const last = runs.findLast((run) => run.state === "done" && (run.sql || run.answer));
+    const previous = last && { question: last.question, sql: last.sql, answer: last.answer };
     setRuns((all) => [...all.slice(-1), { id, question, state: "working", trace: [] }]);
+    historyRef.current.asked = [...historyRef.current.asked.filter((q) => q !== question), question].slice(-20);
+    historyRef.current.at = historyRef.current.asked.length;
     show("");
     // Load the database while the model reads the question, so neither waits on the other.
     startEngine().catch(() => {});
@@ -274,13 +277,20 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
 
     if (agentEnabled) {
       try {
-        const done = await runAgent(question, (trace) => update({ trace }));
+        stopRef.current = new AbortController();
+        const done = await runAgent(
+          question,
+          { askModel: askOverHttp, runSql },
+          { onTrace: (trace) => update({ trace }), previous, signal: stopRef.current.signal }
+        );
         return finish({
           answer: usableAnswer(done.answer),
+          sql: done.sql,
           result: done.result,
           note: `${done.modelTurns} turns of the model, ${(done.ms / 1000).toFixed(1)} s in all`,
         });
       } catch (error) {
+        if (error instanceof AgentError && error.reason === "stopped") return update({ state: "stopped" });
         if (error instanceof AgentError && error.reason === "slow-down") return update({ state: "slow-down" });
         if (!builtIn) return update({ state: "failed" });
       }
@@ -291,7 +301,7 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
     try {
       const result = await runSql(builtIn ?? "");
       const ms = result.ms < 10 ? result.ms.toFixed(1) : Math.round(result.ms);
-      finish({ trace: [{ ...step, state: "done", summary: `${result.total} rows in ${ms} ms` }], result });
+      finish({ trace: [{ ...step, state: "done", summary: `${result.total} rows in ${ms} ms` }], sql: builtIn, result });
     } catch (error) {
       finish({ trace: [{ ...step, state: "failed", summary: (error as Error).message }] });
     }
@@ -307,7 +317,17 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
       answer();
     } else if (event.key === "Escape") {
       playRef.current += 1;
-      show("");
+      if (busy) stopRef.current?.abort();
+      else show("");
+    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !value.includes("\n")) {
+      // Up and Down recall earlier questions, but only from an empty prompt or
+      // one that is already showing a recalled question, so typing isn't lost.
+      const history = historyRef.current;
+      if (!history.asked.length || (value && value !== history.asked[history.at])) return;
+      event.preventDefault();
+      history.at = Math.max(0, Math.min(history.asked.length, history.at + (event.key === "ArrowUp" ? -1 : 1)));
+      playRef.current += 1;
+      show(history.asked[history.at] ?? "");
     }
   };
 
@@ -416,9 +436,12 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
               )}
               {run.state === "failed" && (
                 <p className="mt-1 leading-relaxed text-term-muted">
-                  The analyst is offline right now. The autocomplete and the examples still work.
+                  The analyst didn&apos;t answer. Press <span className="text-term-strong">↑</span> then{" "}
+                  <span className="text-term-strong">Enter</span> to ask again; the autocomplete and the
+                  examples work either way.
                 </p>
               )}
+              {run.state === "stopped" && <p className="mt-1 text-term-muted">Stopped.</p>}
               {run.state === "slow-down" && (
                 <p className="mt-1 leading-relaxed text-term-muted">
                   That&apos;s a lot of questions. Give it a minute and ask again.
@@ -429,7 +452,7 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
                   <ReportView result={run.result} answer={run.answer} note={run.note} />
                 ) : (
                   <p className="mt-2 leading-relaxed text-term-strong">
-                    {run.answer ?? "It ran out of turns before it had an answer."}
+                    {run.answer ?? "It couldn't settle on an answer. Try asking it another way."}
                   </p>
                 ))}
             </div>
@@ -506,6 +529,7 @@ export function Playground({ agentEnabled }: { agentEnabled: boolean }) {
           </span>
         )}
         {canAnswer && <span>enter ↵ to ask</span>}
+        {busy && agentEnabled && <span>esc to stop</span>}
       </div>
     </div>
   );
