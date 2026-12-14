@@ -1,0 +1,414 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import type { CompiledAutocomplete } from "@/lib/ghost-typer/autocomplete";
+import { FARMSTAND_TABLES, MAX_QUESTION_CHARS } from "@/lib/farmstand";
+
+// The 10.7 MB browser build, pinned to one commit so it always matches the
+// vendored runtime in lib/ghost-typer.
+const MODEL_URL =
+  "https://huggingface.co/tmickleydoyle/ghost-typer-web/resolve/c90e10f72699f4ef53bdab55ecfd77dff4d1d6f2/model.bin";
+const MODEL_BYTES = 10_688_120;
+
+// Questions the model completes well; a click types one out, guesses and all.
+const EXAMPLES = [
+  { label: "orders per customer", question: "what is the total number of orders for each customer" },
+  { label: "average price by category", question: "what is the average price of the products in each category" },
+  { label: "sales by month", question: "can you show me the total sales for each month" },
+];
+
+type Load =
+  | { state: "idle" }
+  | { state: "loading"; progress: number }
+  | { state: "ready"; summary: string }
+  | { state: "failed" };
+
+// What the model says about the text so far: its ghost text when it is
+// confident, or the guess it kept to itself when it isn't.
+type Hint = { ghost: string; prob: number; guess: string; guessProb: number; ms: number };
+
+type Run = {
+  id: number;
+  question: string;
+  sql: string;
+  state: "writing" | "done" | "failed" | "slow-down";
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// The uneven gap between a person's keystrokes.
+const keystrokePause = () => sleep(30 + Math.random() * 45);
+const percent = (p: number) => `${Math.round(p * 100)}%`;
+
+async function fetchModel(onProgress: (fraction: number) => void): Promise<ArrayBuffer> {
+  // Keep the model across visits; the download URL redirects to a signed
+  // address, so the browser's own HTTP cache never reuses it.
+  const cache = "caches" in window ? await caches.open("ghost-typer").catch(() => null) : null;
+  const cached = await cache?.match(MODEL_URL);
+  if (cached) return cached.arrayBuffer();
+
+  const res = await fetch(MODEL_URL);
+  if (!res.ok || !res.body) throw new Error(`Model download failed: ${res.status}`);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    onProgress(Math.min(received / MODEL_BYTES, 1));
+  }
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  cache?.put(MODEL_URL, new Response(bytes)).catch(() => {});
+  return bytes.buffer;
+}
+
+function describe(model: CompiledAutocomplete, text: string): Hint | null {
+  if (!text) return null;
+  const start = performance.now();
+  const { ghost, prob, steps } = model.suggest(text);
+  const ms = performance.now() - start;
+  const first = steps.findIndex((step) => step.text);
+  if (first < 0) return { ghost, prob, guess: "", guessProb: 0, ms };
+  const rest = steps
+    .slice(0, first + 1)
+    .map((step) => step.text)
+    .join("");
+  // Show the guess as a whole word: what was typed of it plus the rest.
+  const partial = rest.startsWith(" ") ? "" : (/\S+$/.exec(text)?.[0] ?? "");
+  return { ghost, prob, guess: partial + rest.trim(), guessProb: steps[first].prob, ms };
+}
+
+export function Playground({ sqlEnabled }: { sqlEnabled: boolean }) {
+  const [load, setLoad] = useState<Load>({ state: "idle" });
+  const [value, setValue] = useState("");
+  const [hint, setHint] = useState<Hint | null>(null);
+  const [accepted, setAccepted] = useState("");
+  const [counts, setCounts] = useState({ typed: 0, saved: 0 });
+  const [focused, setFocused] = useState(false);
+  const [runs, setRuns] = useState<Run[]>([]);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const modelRef = useRef<CompiledAutocomplete | null>(null);
+  const loadingRef = useRef<Promise<CompiledAutocomplete | null> | null>(null);
+  const valueRef = useRef("");
+  const playRef = useRef(0);
+  const acceptedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const runIdRef = useRef(0);
+
+  const ensureModel = useCallback(() => {
+    loadingRef.current ??= (async () => {
+      try {
+        setLoad({ state: "loading", progress: 0 });
+        const started = performance.now();
+        const [{ CompiledAutocomplete }, buffer] = await Promise.all([
+          import("@/lib/ghost-typer/autocomplete"),
+          fetchModel((progress) => setLoad({ state: "loading", progress })),
+        ]);
+        const model = await CompiledAutocomplete.load(buffer);
+        modelRef.current = model;
+        const words = model.vocab.length.toLocaleString("en-US");
+        const ms = Math.round(performance.now() - started);
+        setLoad({ state: "ready", summary: `${(model.bytes / 1e6).toFixed(1)} MB, ${words} words, loaded in ${ms} ms` });
+        if (valueRef.current) setHint(describe(model, valueRef.current));
+        return model;
+      } catch {
+        setLoad({ state: "failed" });
+        return null;
+      }
+    })();
+    return loadingRef.current;
+  }, []);
+
+  // Start the download shortly before the playground scrolls into view, so it
+  // is ready when the reader arrives. On a data-saver connection, wait until
+  // they actually reach for it.
+  useEffect(() => {
+    const root = rootRef.current;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (!root || connection?.saveData) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        ensureModel();
+      },
+      { rootMargin: "800px 0px" }
+    );
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [ensureModel]);
+
+  const show = (text: string, justAccepted = "") => {
+    valueRef.current = text;
+    setValue(text);
+    setAccepted(justAccepted);
+    // The highlight on a taken guess is a flash, not a permanent mark.
+    clearTimeout(acceptedTimer.current);
+    if (justAccepted) acceptedTimer.current = setTimeout(() => setAccepted(""), 700);
+    setHint(modelRef.current ? describe(modelRef.current, text) : null);
+  };
+
+  const accept = () => {
+    if (!hint?.ghost) return;
+    playRef.current += 1;
+    // One key instead of typing the ghost text out.
+    setCounts((c) => ({ typed: c.typed + 1, saved: c.saved + hint.ghost.length - 1 }));
+    show(valueRef.current + hint.ghost, hint.ghost);
+  };
+
+  const onChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    playRef.current += 1; // typing takes over from a running example
+    const text = event.target.value.replace(/\n/g, " ");
+    const added = text.length - valueRef.current.length;
+    if (added > 0) setCounts((c) => ({ ...c, typed: c.typed + added }));
+    show(text);
+  };
+
+  // Type an example the way a person would, taking the model's guess whenever
+  // it matches what comes next.
+  const play = async (question: string) => {
+    const turn = (playRef.current += 1);
+    inputRef.current?.focus({ preventScroll: true });
+    const model = await ensureModel();
+    if (playRef.current !== turn) return;
+    if (!model || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      show(question);
+      return;
+    }
+    let text = "";
+    show(text);
+    while (text.length < question.length) {
+      const { ghost } = model.suggest(text);
+      if (ghost && question.startsWith(text + ghost)) {
+        await sleep(420);
+        if (playRef.current !== turn) return;
+        text += ghost;
+        setCounts((c) => ({ typed: c.typed + 1, saved: c.saved + ghost.length - 1 }));
+        show(text, ghost);
+        await sleep(260);
+      } else {
+        text += question[text.length];
+        setCounts((c) => ({ ...c, typed: c.typed + 1 }));
+        show(text);
+        await keystrokePause();
+      }
+      if (playRef.current !== turn) return;
+    }
+  };
+
+  const writeSql = async () => {
+    const question = valueRef.current.trim();
+    if (!sqlEnabled || !question || runs.some((run) => run.state === "writing")) return;
+    playRef.current += 1;
+    const id = (runIdRef.current += 1);
+    const update = (change: (run: Run) => Run) =>
+      setRuns((all) => all.map((run) => (run.id === id ? change(run) : run)));
+    setRuns((all) => [...all.slice(-2), { id, question, sql: "", state: "writing" }]);
+    show("");
+
+    try {
+      // Same spelling, same URL: a repeated question comes from the cache
+      // instead of costing another call to the model.
+      const q = question.replace(/\s+/g, " ").toLowerCase();
+      const res = await fetch(`/api/sql?q=${encodeURIComponent(q)}`);
+      if (res.status === 429) {
+        update((run) => ({ ...run, state: "slow-down" }));
+        return;
+      }
+      if (!res.ok) throw new Error(`SQL request failed: ${res.status}`);
+      const sql = (await res.text()).trim();
+      if (!sql) throw new Error("SQL reply was empty");
+      // The answer arrives whole; print it the way a terminal would.
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        for (let shown = 4; shown < sql.length; shown += 4) {
+          update((run) => ({ ...run, sql: sql.slice(0, shown) }));
+          await sleep(14);
+        }
+      }
+      update((run) => ({ ...run, sql, state: "done" }));
+    } catch {
+      update((run) => ({ ...run, state: "failed" }));
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const atEnd = event.currentTarget.selectionStart === value.length;
+    if (hint?.ghost && (event.key === "Tab" || (event.key === "ArrowRight" && atEnd))) {
+      event.preventDefault();
+      accept();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      writeSql();
+    } else if (event.key === "Escape") {
+      playRef.current += 1;
+      show("");
+    }
+  };
+
+  const placeholder =
+    load.state === "loading"
+      ? `loading ghost-typer ${percent(load.progress)}`
+      : load.state === "failed"
+        ? "ghost-typer didn't load. Reload the page to try again."
+        : "type a question";
+
+  let status = "";
+  if (load.state === "loading") status = `downloading the model, ${percent(load.progress)} of 10.7 MB`;
+  else if (load.state === "ready" && !value) status = `ready: ${load.summary}`;
+  else if (hint?.ghost) status = `${percent(hint.prob)} sure, ${hint.ms.toFixed(1)} ms`;
+  else if (hint?.guess) status = `quiet: best guess "${hint.guess}" is only ${percent(hint.guessProb)}`;
+  else if (hint) status = "quiet: no guess";
+
+  const total = counts.typed + counts.saved;
+  const head = accepted ? value.slice(0, value.length - accepted.length) : value;
+  const writing = runs.some((run) => run.state === "writing");
+
+  return (
+    <div ref={rootRef}>
+      <p className="leading-relaxed">
+        This is ghost-typer, running in your browser tab. Type a question for the farm stand&apos;s
+        database: the gray text is its guess, and it only guesses when it&apos;s confident.{" "}
+        <span className="text-term-strong">Tab</span> takes the guess.
+        {sqlEnabled && (
+          <>
+            {" "}
+            <span className="text-term-strong">Enter</span> hands your question to a bigger model
+            that writes the SQL. Nothing is run; the database is made up.
+          </>
+        )}
+      </p>
+
+      <details className="mt-3">
+        <summary className="cursor-pointer text-term-link underline-offset-4 hover:underline">
+          farmstand.db: {FARMSTAND_TABLES.length} tables
+        </summary>
+        <div className="mt-2 space-y-1 border-l-2 border-term-border pl-2 sm:pl-4">
+          {FARMSTAND_TABLES.map((table) => (
+            <div key={table.name}>
+              <span className="text-term-accent">{table.name}</span>
+              <span className="text-term-muted"> ({table.columns})</span>
+            </div>
+          ))}
+        </div>
+      </details>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-term-muted">watch it type:</span>
+        {EXAMPLES.map((example) => (
+          <button
+            key={example.label}
+            type="button"
+            onClick={() => play(example.question)}
+            className="text-term-link underline-offset-4 transition-colors hover:text-term-accent hover:underline"
+          >
+            [{example.label}]
+          </button>
+        ))}
+      </div>
+
+      {runs.length > 0 && (
+        <div className="mt-4 space-y-4 text-base" aria-live="polite">
+          {runs.map((run) => (
+            <div key={run.id}>
+              <div className="leading-relaxed">
+                <span className="text-term-prompt">farmstand.db&gt;</span>{" "}
+                <span className="text-term-muted">{run.question}</span>
+              </div>
+              <pre className="mt-1 whitespace-pre-wrap break-words font-mono leading-relaxed text-term-strong">
+                {run.state === "failed" ? (
+                  <span className="text-term-muted">
+                    -- the SQL writer is offline right now; the autocomplete still works
+                  </span>
+                ) : run.state === "slow-down" ? (
+                  <span className="text-term-muted">
+                    -- that&apos;s a lot of questions; give it a minute and ask again
+                  </span>
+                ) : (
+                  run.sql || <span className="animate-pulse text-term-muted">-- writing SQL...</span>
+                )}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 16px text here: iOS zooms the page when a smaller input takes focus. */}
+      <div
+        className="mt-4 flex cursor-text items-start gap-[1ch] text-base leading-relaxed"
+        onClick={() => inputRef.current?.focus()}
+      >
+        <span className="whitespace-nowrap text-term-prompt">farmstand.db&gt;</span>
+        <div className="relative min-w-0 flex-1">
+          {/* This layer sets the height and draws what a textarea can't:
+              the ghost text, the idle cursor and the gray prompt. */}
+          <div className="whitespace-pre-wrap break-words" aria-hidden="true">
+            {value ? (
+              <>
+                <span className="invisible">{head}</span>
+                {accepted && <span className="rounded-sm bg-term-chrome text-transparent">{accepted}</span>}
+                <span className="text-term-faint">{hint?.ghost}</span>
+              </>
+            ) : (
+              <>
+                {/* The idle cursor sits on the first letter, as a terminal's block
+                    cursor does, so typing starts exactly where the gray text does. */}
+                {!focused && <span className="term-cursor absolute left-0 top-1 !ml-0 opacity-60" />}
+                <span className="text-term-faint">{placeholder}</span>
+              </>
+            )}
+            {"\u200b"}
+          </div>
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={value}
+            onChange={onChange}
+            onKeyDown={onKeyDown}
+            onFocus={() => {
+              setFocused(true);
+              ensureModel();
+            }}
+            onBlur={() => setFocused(false)}
+            maxLength={MAX_QUESTION_CHARS}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            enterKeyHint={sqlEnabled ? "send" : "done"}
+            aria-label="Type a question for the farm stand database"
+            aria-describedby="playground-status"
+            className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent text-term-strong caret-term-prompt outline-none"
+          />
+        </div>
+      </div>
+
+      <div className="mt-2 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-term-muted sm:text-sm">
+        {hint?.ghost && (
+          <button
+            type="button"
+            // Keep the focus (and a phone's keyboard) in the input.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={accept}
+            className="rounded border border-term-border px-1.5 text-term-strong transition-colors hover:border-term-accent hover:text-term-accent"
+          >
+            tab ⇥
+          </button>
+        )}
+        <span id="playground-status">{status}</span>
+        {total > 0 && (
+          <span>
+            saved {counts.saved} of {total} keystrokes ({percent(counts.saved / total)})
+          </span>
+        )}
+        {sqlEnabled && value.trim() && !writing && <span>enter ↵ for the SQL</span>}
+      </div>
+    </div>
+  );
+}
