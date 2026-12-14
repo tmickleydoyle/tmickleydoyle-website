@@ -6,14 +6,20 @@ const MAX_TABLE_ROWS = 8;
 
 const rowCount = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "row" : "rows"}`;
 
-/** What came back from a query: a sentence, a picture when one fits, and how it ran. */
-export function ReportView({ result }: { result: QueryResult }) {
+/**
+ * What came back from a query: a sentence, a picture when one fits, and how it
+ * ran. `answer` is the analyst's own sentence; without one, the sentence is
+ * worked out from the rows.
+ */
+export function ReportView({ result, answer, note }: { result: QueryResult; answer?: string; note?: string }) {
   const report = buildReport(result);
-  const ran = `${rowCount(result.total)}, run in your tab in ${result.ms < 10 ? result.ms.toFixed(1) : Math.round(result.ms)} ms`;
+  const ran = `${rowCount(result.total)}, run in your tab in ${result.ms < 10 ? result.ms.toFixed(1) : Math.round(result.ms)} ms${note ? `; ${note}` : ""}`;
   const longest = report.kind === "bars" ? Math.max(...report.points.map((point) => point.value)) : 0;
 
   return (
     <div className="mt-3 border-l-2 border-term-border pl-2 sm:pl-4">
+      {answer && <p className="mb-3 leading-relaxed text-term-strong">{answer}</p>}
+
       {report.kind === "empty" && <p className="text-term-strong">No rows came back.</p>}
 
       {report.kind === "number" && (
@@ -25,8 +31,8 @@ export function ReportView({ result }: { result: QueryResult }) {
 
       {report.kind === "bars" && (
         <>
-          <p className="leading-relaxed text-term-strong">{report.takeaway}</p>
-          <div className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
+          {!answer && <p className="mb-3 leading-relaxed text-term-strong">{report.takeaway}</p>}
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
             {report.points.map((point, i) => (
               <Fragment key={i}>
                 <div className="max-w-[13ch] truncate text-term-muted sm:max-w-[24ch]">{point.label}</div>
