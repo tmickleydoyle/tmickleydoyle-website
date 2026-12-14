@@ -10,6 +10,10 @@ const nextConfig = {
       },
     ];
   },
+  // Some tools ask for /favicon.ico without reading the page; give them the icon.
+  async rewrites() {
+    return [{ source: "/favicon.ico", destination: "/icon" }];
+  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "avatars.githubusercontent.com", pathname: "/u/8069675" },
