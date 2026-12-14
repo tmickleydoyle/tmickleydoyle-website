@@ -32,6 +32,26 @@
   --term-faint: #7d7d7d;
 }
 
+/* A jump to an anchor lands below the sticky header, not underneath it. The
+   header is taller below 1180px, where it carries the location bar. This is
+   set on the targets, not as scroll-padding on the page: padding makes the
+   browser scroll the page whenever something inside the sticky header is focused. */
+.jump-target {
+  scroll-margin-top: 6.5rem;
+}
+
+@media (min-width: 1180px) {
+  .jump-target {
+    scroll-margin-top: 4rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 body {
   background: var(--term-page);
   color: var(--term-text);

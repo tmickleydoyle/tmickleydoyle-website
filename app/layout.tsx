@@ -31,9 +31,10 @@ export const viewport: Viewport = {
   ],
 };
 
-// Runs before first paint: play the typed intro once per tab, and never for
-// visitors who ask for reduced motion.
-const typingFlag = `try{if(!sessionStorage.getItem("typed")&&!matchMedia("(prefers-reduced-motion: reduce)").matches)document.documentElement.dataset.typing="1"}catch(e){}`;
+// Runs before first paint: play the typed intro once per tab, never for
+// visitors who ask for reduced motion, and not when the link points at a
+// particular section (they came for that, not for the intro).
+const typingFlag = `try{if(!sessionStorage.getItem("typed")&&!location.hash&&!matchMedia("(prefers-reduced-motion: reduce)").matches)document.documentElement.dataset.typing="1"}catch(e){}`;
 
 export default function RootLayout({
   children,

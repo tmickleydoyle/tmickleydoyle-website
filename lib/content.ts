@@ -176,3 +176,36 @@ export const interests: Entry[] = [
     ],
   },
 ];
+
+// ---------------------------------------------------------------------------
+// The map of the page, for the navigation. Built from the entries above, so a
+// renamed or added entry shows up in the menu without anyone remembering to.
+
+const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/** An entry's short name: its title up to the colon. */
+export const entryLabel = (entry: Entry) => entry.title.split(":")[0];
+/** The anchor an entry can be linked to, e.g. #the-evals. */
+export const entryId = (entry: Entry) => slug(entryLabel(entry));
+
+export type NavItem = { id: string; label: string; tag?: string; children?: NavItem[] };
+
+const entryLinks = (entries: Entry[]): NavItem[] => entries.map((entry) => ({ id: entryId(entry), label: entryLabel(entry) }));
+
+/** Every place a reader can jump to, top to bottom, in the order it appears on the page. */
+export const navigation: NavItem[] = [
+  { id: "about", label: "About" },
+  { id: "contact", label: "Contact" },
+  // The first entry is the section's own introduction, so the section link covers it.
+  { id: "work", label: "Work at StackBlitz", children: entryLinks(stackblitz.slice(1)) },
+  { id: "ghost-typer", label: "ghost-typer" },
+  { id: "career", label: "Career", children: entryLinks(journey) },
+  { id: "projects", label: "Projects" },
+  { id: "interests", label: "Interests" },
+  { id: "playground", label: "Playground", tag: "try it" },
+];
