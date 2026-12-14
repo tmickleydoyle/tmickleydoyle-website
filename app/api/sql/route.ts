@@ -2,12 +2,81 @@ import { FARMSTAND_TABLES, MAX_QUESTION_CHARS } from "@/lib/farmstand";
 
 export const maxDuration = 30;
 
-// The cheapest gpt-oss model: a question costs about $0.00004.
-const DEFAULT_MODEL = "gpt-oss:20b";
+type Message = { role: "system" | "user"; content: string };
+
+// Who can write the SQL, in the order they are tried. A provider needs its API
+// key set; the keys are read here, on the server, and never reach the browser.
+type Provider = {
+  name: string;
+  url: string;
+  apiKey: string;
+  body: (messages: Message[]) => unknown;
+  read: (reply: Reply) => { text?: string; cutOff: boolean };
+};
+
+// The parts of each provider's reply that are used: Ollama's own format, and
+// the OpenAI-style format DeepSeek speaks.
+type Reply = {
+  message?: { content?: string };
+  done_reason?: string;
+  choices?: { message?: { content?: string }; finish_reason?: string }[];
+};
+
+const MAX_ANSWER_TOKENS = 400;
+
+function providers(): Provider[] {
+  const list: Provider[] = [];
+  if (process.env.OLLAMA_API_KEY) {
+    list.push({
+      name: "Ollama",
+      url: process.env.OLLAMA_API_URL || "https://ollama.com/api/chat",
+      apiKey: process.env.OLLAMA_API_KEY,
+      body: (messages) => ({
+        // The cheapest gpt-oss model: a question costs about $0.00004.
+        model: process.env.OLLAMA_MODEL || "gpt-oss:20b",
+        messages,
+        stream: false,
+        // One short query doesn't need a long reasoning pass, and reasoning is
+        // billed as output. Models that can't turn it off use their lowest level.
+        think: false,
+        // temperature 0 keeps answers stable; the cap bounds what one request can cost.
+        options: { temperature: 0, num_predict: MAX_ANSWER_TOKENS },
+      }),
+      read: (reply) => ({ text: reply?.message?.content, cutOff: reply?.done_reason === "length" }),
+    });
+  }
+  if (process.env.DEEPSEEK_API_KEY) {
+    list.push({
+      name: "DeepSeek",
+      url: "https://api.deepseek.com/chat/completions",
+      apiKey: process.env.DEEPSEEK_API_KEY,
+      body: (messages) => ({
+        // deepseek-flash is DeepSeek V4.1 Flash, their fast model.
+        model: process.env.DEEPSEEK_MODEL || "deepseek-flash",
+        messages,
+        stream: false,
+        // Its reasoning is on by default; without it an answer takes well under a second.
+        thinking: { type: "disabled" },
+        temperature: 0,
+        max_tokens: MAX_ANSWER_TOKENS,
+      }),
+      read: (reply) => ({
+        text: reply?.choices?.[0]?.message?.content,
+        cutOff: reply?.choices?.[0]?.finish_reason === "length",
+      }),
+    });
+  }
+  return list;
+}
+
+// A provider that said it is out of credits is skipped for a while, so later
+// questions don't each pay for a call that is known to fail.
+const OUT_OF_CREDITS_PAUSE_MS = 10 * 60_000;
+const outOfCreditsUntil = new Map<string, number>();
 
 // Each visitor may ask this many new questions a minute. It is kept in memory,
 // so it is a speed bump for a runaway script rather than a hard guarantee; the
-// hard limit on spend is the prepaid balance of the Ollama account.
+// hard limit on spend is the prepaid balance of each provider's account.
 const QUESTIONS_PER_MINUTE = 10;
 const recentByVisitor = new Map<string, number[]>();
 
@@ -37,11 +106,51 @@ function underRateLimit(visitor: string): boolean {
 const refuse = (error: string, status: number) =>
   Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
 
+type Answer = { outcome: "sql"; sql: string } | { outcome: "out-of-credits" } | { outcome: "failed" };
+
+async function ask(provider: Provider, question: string): Promise<Answer> {
+  try {
+    const res = await fetch(provider.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${provider.apiKey}` },
+      body: JSON.stringify(
+        provider.body([
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: question },
+        ])
+      ),
+    });
+
+    // Both providers answer 402 when the prepaid balance is used up.
+    if (res.status === 402) return { outcome: "out-of-credits" };
+    if (!res.ok) {
+      const reason = await res.text().catch(() => "");
+      console.error(`SQL: ${provider.name} error ${res.status} ${res.statusText} ${reason.slice(0, 500)}`);
+      return { outcome: "failed" };
+    }
+
+    const { text, cutOff } = provider.read((await res.json()) as Reply);
+    // Models sometimes wrap a query in a code fence despite being asked not to.
+    const sql = String(text ?? "")
+      .replace(/^\s*```(?:sql)?\s*/i, "")
+      .replace(/\s*```\s*$/, "")
+      .trim();
+    if (!sql || cutOff) {
+      console.error(`SQL: ${provider.name} gave no usable query (cut off: ${cutOff})`);
+      return { outcome: "failed" };
+    }
+    return { outcome: "sql", sql };
+  } catch (error) {
+    console.error(`SQL: ${provider.name} request failed:`, error);
+    return { outcome: "failed" };
+  }
+}
+
 // GET, so that Vercel's CDN can cache answers: the same question asked again,
 // by anyone, is served from the cache and never reaches the model.
 export async function GET(req: Request) {
-  const apiKey = process.env.OLLAMA_API_KEY;
-  if (!apiKey) return refuse("SQL writing is not configured", 503);
+  const configured = providers();
+  if (!configured.length) return refuse("SQL writing is not configured", 503);
 
   // This endpoint spends the site's own credits, so only the page may call it.
   if (req.headers.get("sec-fetch-site") !== "same-origin") return refuse("Forbidden", 403);
@@ -53,51 +162,25 @@ export async function GET(req: Request) {
   const visitor = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
   if (!underRateLimit(visitor)) return refuse("Too many questions", 429);
 
-  try {
-    const upstream = await fetch(process.env.OLLAMA_API_URL || "https://ollama.com/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: process.env.OLLAMA_MODEL || DEFAULT_MODEL,
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: question },
-        ],
-        stream: false,
-        // One short query doesn't need a long reasoning pass, and reasoning is
-        // billed as output. Models that can't turn it off use their lowest level.
-        think: false,
-        // temperature 0 keeps answers stable; the cap bounds what one request can cost.
-        options: { temperature: 0, num_predict: 400 },
-      }),
-    });
-
-    if (!upstream.ok) {
-      const reason = await upstream.text().catch(() => "");
-      console.error(`SQL upstream error: ${upstream.status} ${upstream.statusText} ${reason.slice(0, 500)}`);
-      return refuse("SQL writing is unavailable", 502);
+  // Use the first provider that still has credits; when one runs out, move on
+  // to the next. Any other failure ends the request: a provider being down is
+  // not a reason to start spending the fallback's balance.
+  const now = Date.now();
+  const withCredits = configured.filter((p) => (outOfCreditsUntil.get(p.name) ?? 0) <= now);
+  for (const provider of withCredits.length ? withCredits : configured) {
+    const answer = await ask(provider, question);
+    if (answer.outcome === "sql") {
+      return new Response(answer.sql, {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          // An hour in the visitor's browser, thirty days at the CDN.
+          "Cache-Control": "public, max-age=3600, s-maxage=2592000",
+        },
+      });
     }
-
-    const reply = await upstream.json();
-    // Models sometimes wrap a query in a code fence despite being asked not to.
-    const sql = String(reply?.message?.content ?? "")
-      .replace(/^\s*```(?:sql)?\s*/i, "")
-      .replace(/\s*```\s*$/, "")
-      .trim();
-    if (!sql || reply?.done_reason === "length") {
-      console.error(`SQL upstream gave no usable query (done_reason: ${reply?.done_reason})`);
-      return refuse("SQL writing is unavailable", 502);
-    }
-
-    return new Response(sql, {
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        // An hour in the visitor's browser, thirty days at the CDN.
-        "Cache-Control": "public, max-age=3600, s-maxage=2592000",
-      },
-    });
-  } catch (error) {
-    console.error("SQL API error:", error);
-    return refuse("SQL writing is unavailable", 502);
+    if (answer.outcome === "failed") break;
+    console.warn(`SQL: ${provider.name} is out of credits`);
+    outOfCreditsUntil.set(provider.name, now + OUT_OF_CREDITS_PAUSE_MS);
   }
+  return refuse("SQL writing is unavailable", 502);
 }
