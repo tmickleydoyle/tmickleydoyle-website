@@ -97,6 +97,14 @@ export const stackblitz: Entry[] = [
       "People get a first answer while the question is still fresh, the definitions stay the same from one meeting to the next, and my team spends its time on the hard questions instead of the queue. The rest of the job is quieter: the pipelines behind the numbers leadership runs the company on, privacy work like honoring deletion requests on time, and helping the people on my team grow.",
     ],
   },
+  {
+    title: "Open source: Query",
+    paragraphs: [
+      "After ten months of building it and using it every day, the data team released it as an open source project called Query. In those ten months it unlocked about three years' worth of data requests. I'm a co-creator and co-lead of the project.",
+      "It's one app you run yourself, pointed at your own warehouse, and the evals come with it.",
+    ],
+    links: [{ label: "[code: stackblitz/query-new]", href: "https://github.com/stackblitz/query-new" }],
+  },
 ];
 
 export const ghostTyper: Entry = {
@@ -147,6 +155,12 @@ export const projectsIntro =
 // href defaults to github.com/tmickleydoyle/<name>.
 export const projects: { name: string; description: string; href?: string }[] = [
   { name: "ghost-typer", description: "compiled, not trained; it only autocompletes when it's confident" },
+  {
+    name: "query-new",
+    description:
+      "the analytics agent the data team at StackBlitz built, used for ten months, then open-sourced; I'm a co-creator and co-lead",
+    href: "https://github.com/stackblitz/query-new",
+  },
   {
     name: "opencode-bench",
     description:

@@ -27,7 +27,7 @@ describe("the page's map", () => {
     const work = navigation.find((item) => item.id === "work");
     // The first entry is the section's introduction; the section link covers it.
     expect(work?.children?.map((child) => child.label)).toEqual(stackblitz.slice(1).map(entryLabel));
-    expect(work?.children?.map((child) => child.id)).toEqual(["the-problem", "what-i-built", "the-evals", "what-it-changed"]);
+    expect(work?.children?.map((child) => child.id)).toEqual(["the-problem", "what-i-built", "the-evals", "what-it-changed", "open-source"]);
 
     const career = navigation.find((item) => item.id === "career");
     expect(career?.children?.map((child) => child.id)).toEqual(journey.map(entryId));
