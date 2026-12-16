@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { Playground } from "@/components/playground";
+import { Recording } from "@/components/recording";
 import { NavMenu, NavRail, ReadingProgress } from "@/components/site-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Section, TypedSequence } from "@/components/typed";
@@ -9,6 +10,7 @@ import {
   ghostTyper,
   interests,
   journey,
+  learningAutocomplete,
   profile,
   projects,
   projectsIntro,
@@ -42,6 +44,7 @@ function EntryBlock({ entry }: { entry: Entry }) {
           {paragraph}
         </p>
       ))}
+      {entry.video && <Recording video={entry.video} />}
       {entry.points && (
         <ul className="mt-3 space-y-2">
           {entry.points.map((point) => (
@@ -86,7 +89,7 @@ function EntryList({ entries, anchors = false }: { entries: Entry[]; anchors?: b
   );
 }
 
-const SECTION_COUNT = 10;
+const SECTION_COUNT = 11;
 
 export function Portfolio() {
   return (
@@ -164,11 +167,19 @@ export function Portfolio() {
               <EntryList entries={[ghostTyper]} />
             </Section>
 
-            <Section index={6} command="cat life/journey.txt" id="career">
+            <Section
+              index={6}
+              command={`cat projects/${entryId(learningAutocomplete)}.md`}
+              id={entryId(learningAutocomplete)}
+            >
+              <EntryList entries={[learningAutocomplete]} />
+            </Section>
+
+            <Section index={7} command="cat life/journey.txt" id="career">
               <EntryList entries={journey} anchors />
             </Section>
 
-            <Section index={7} command="ls projects/" id="projects">
+            <Section index={8} command="ls projects/" id="projects">
               <p className="leading-relaxed">{projectsIntro}</p>
               <div className="mt-2 space-y-1">
                 {projects.map(({ name, description, href }) => (
@@ -183,11 +194,11 @@ export function Portfolio() {
               </div>
             </Section>
 
-            <Section index={8} command="cat life/interests.txt" id="interests">
+            <Section index={9} command="cat life/interests.txt" id="interests">
               <EntryList entries={interests} />
             </Section>
 
-            <Section index={9} command="./ghost-typer" id="playground">
+            <Section index={10} command="./ghost-typer" id="playground">
               {/* Set at build time: the analyst answers only when a key is configured.
                   Only this yes/no reaches the browser, never the keys. */}
               <Playground

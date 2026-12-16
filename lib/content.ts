@@ -2,10 +2,19 @@
 
 export type LinkItem = { label: string; href: string };
 
+/**
+ * A recording in public/, made once in each color theme so it matches the page:
+ * `${base}-light.mp4` and `${base}-dark.mp4`, each with a .jpg poster.
+ * `label` says what it shows, for people who can't see it.
+ */
+export type Video = { base: string; width: number; height: number; label: string };
+export const VIDEO_THEMES = ["light", "dark"] as const;
+
 export type Entry = {
   title: string;
   paragraphs: string[];
   points?: { label: string; text: string }[];
+  video?: Video;
   closing?: string;
   links?: LinkItem[];
 };
@@ -122,6 +131,21 @@ export const ghostTyper: Entry = {
   ],
 };
 
+export const learningAutocomplete: Entry = {
+  title: "Learning autocomplete: picks up your prompts as you send them",
+  paragraphs: [
+    "A 2.8-million-parameter transformer I trained from scratch on my laptop's CPU in a little over an hour. It finishes prompts in gray text, only when it's confident, and it learns from you as you go.",
+    "Send a prompt and a copy of the model takes a few training steps on your three most recent ones, in under a second. After \"what is the capital of Ohio?\", typing \"The capital o\" gets \"f Ohio\", and so does asking a different way. It's the model's own prediction, not a lookup. Left to train freely it started finishing unrelated prompts with what it had just learned, so it stops as soon as a prompt is learned, and one button puts it back.",
+  ],
+  video: {
+    base: "/demos/learning-autocomplete",
+    width: 1520,
+    height: 700,
+    label:
+      "Twenty-second recording, no sound: typing \"The capital o\" gets \"f the\"; a question about the capital of Ohio is sent and learned; the same typing now gets \"f Ohio\", and so does a reworded prompt.",
+  },
+};
+
 export const journey: Entry[] = [
   {
     title: "GitHub & Vercel",
@@ -218,6 +242,7 @@ export const navigation: NavItem[] = [
   // The first entry is the section's own introduction, so the section link covers it.
   { id: "work", label: "Work at StackBlitz", children: entryLinks(stackblitz.slice(1)) },
   { id: "ghost-typer", label: "ghost-typer" },
+  { id: entryId(learningAutocomplete), label: entryLabel(learningAutocomplete) },
   { id: "career", label: "Career", children: entryLinks(journey) },
   { id: "projects", label: "Projects" },
   { id: "interests", label: "Interests" },
