@@ -16,6 +16,7 @@ describe("the page's map", () => {
       "contact",
       "work",
       "ghost-typer",
+      "learning-autocomplete",
       "career",
       "projects",
       "interests",
@@ -45,7 +46,7 @@ describe("the page's map", () => {
 describe("locate", () => {
   test("a section is its own place", () => {
     const place = locate(navigation, "career");
-    expect(place.index).toBe(4);
+    expect(place.index).toBe(5);
     expect(place.section.label).toBe("Career");
     expect(place.child).toBeUndefined();
   });
@@ -62,7 +63,7 @@ describe("locate", () => {
   });
 
   test("the location bar's text fits a phone", () => {
-    // About 36 characters fit at 390px beside the menu icon and the "3/8" counter.
+    // About 36 characters fit at 390px beside the menu icon and the "3/9" counter.
     for (const section of navigation)
       for (const child of section.children ?? [])
         expect(`${section.label} › ${child.label}`.length, child.label).toBeLessThanOrEqual(36);

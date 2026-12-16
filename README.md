@@ -10,6 +10,10 @@ visitors can try two things I've built.
   against a made-up farm stand database, and reports back with a sentence and a
   chart or table. Each tool call is printed as it happens.
 
+The **learning autocomplete** section shows a recording (`public/demos/`)
+instead of a live demo: that model runs as a Python server with a training step,
+which this site doesn't host.
+
 ## Run it
 
 Needs Node 26 (see `.nvmrc`).

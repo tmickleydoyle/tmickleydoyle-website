@@ -125,7 +125,7 @@ export function NavRail() {
 
 /**
  * Narrow screens: a bar under the title bar that always says where the reader
- * is ("Work at StackBlitz › The evals, 3/8") and opens the same map as a sheet.
+ * is ("Work at StackBlitz › The evals, 3/9") and opens the same map as a sheet.
  */
 export function NavMenu() {
   // Where the sheet starts (the bottom of the header) while it is open.
